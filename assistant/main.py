@@ -168,7 +168,7 @@ class Assistant:
 
     # --- 聞き取り -----------------------------------------------------
 
-    def listen(self):
+    def listen(self, button=False):
         """話している途中なら止めて、録音を始める(起動語かボタンで呼ばれる)。"""
         playing = False
         if self.player:
@@ -180,7 +180,8 @@ class Assistant:
         self.show("listening")
         if self.listener:
             # 止めた直後はスピーカーの余韻をマイクが拾うので、少し捨てる
-            self.listener.begin(skip=0.4 if playing else 0.0)
+            # ボタンのときは、押す音や振動を声と間違えないよう、最初の少しは判定に使わない
+            self.listener.begin(skip=0.4 if playing else 0.0, settle=0.3 if button else 0.0)
 
     def recognize(self, pcm):
         """録音を文字にする。PC で認識できたら文字列を返す。
@@ -295,16 +296,17 @@ def on_listener_event(assistant, kind, value):
             listener.finish()  # 話し終わりを待たずに確定
         else:
             print("\n(ボタンが押されました。どうぞ)")
-            assistant.listen()
+            assistant.listen(button=True)
     elif kind == "button" and value == "C":
         print("\n(ボタンで中止)")
         listener.cancel()
         assistant.interrupt(force=True)
         assistant.show("idle")
     elif kind == "silence":
-        print("(何も聞こえませんでした)")
+        print(f"(何も聞こえませんでした: {listener.last})")
         assistant.show("idle")
     elif kind == "audio":
+        print(f"(録音: {len(value) / 32000:.1f}秒、{listener.last})")
         assistant.show("thinking")
         text = assistant.recognize(value)
         if text is not None:

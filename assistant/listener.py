@@ -30,6 +30,7 @@ from .level import rms
 CAP_SOCKET = "/tmp/llm/pcm.cap.socket"
 BUTTON_SOCKETS = "/tmp/llm/*.sock.kws.inference_url"
 FRAME = 0.01  # 1 回に届く音の長さ(秒)
+MIN_SPEECH = 0.25  # これより短い音は、声ではなく物音とみなす(秒)
 
 
 class Listener(threading.Thread):
@@ -43,6 +44,7 @@ class Listener(threading.Thread):
         self.events = queue.Queue()
         self._lock = threading.Lock()
         self._recording = False
+        self.last = ""   # 直近の録音の記録(ログ用)
         self._reset()
 
     @classmethod
@@ -65,11 +67,16 @@ class Listener(threading.Thread):
     def recording(self):
         return self._recording
 
-    def begin(self, skip=0.0):
-        """録音を始める。skip 秒は捨てる(止めた直後のスピーカーの音を拾わないため)。"""
+    def begin(self, skip=0.0, settle=0.0):
+        """録音を始める。
+
+        skip 秒は捨てる(止めた直後のスピーカーの音を拾わないため)。
+        settle 秒は録音するが、声の判定には使わない(ボタンを押す音や振動を拾うため)。
+        """
         with self._lock:
             self._reset()
             self._skip = int(skip / FRAME)
+            self._settle = int(settle / FRAME)
             self._preroll = skip <= 0
             self._recording = True
 
@@ -88,7 +95,10 @@ class Listener(threading.Thread):
     def _reset(self):
         self._frames = []
         self._count = 0       # 録音を始めてからのフレーム数
-        self._voiced = 0      # 声とみなしたフレーム数
+        self._voiced = 0      # 声とみなしたフレーム数(話し始めの判定用。途切れると減る)
+        self._spoken = 0      # 話し始めてから、声とみなしたフレーム数の合計
+        self._peak = 0
+        self._settle = 0
         self._quiet = 0       # 声のあと続いている無音のフレーム数
         self._speech = False
         self._threshold = None
@@ -98,6 +108,8 @@ class Listener(threading.Thread):
     def _emit(self):
         """録音を終え、声が入っていれば events に積む。ロックを持って呼ぶ。"""
         self._recording = False
+        self.last = "しきい値 %d、最大音量 %d、声 %.1f 秒" % (
+            self._threshold or 0, self._peak, self._spoken * FRAME)
         if self._speech:
             self.events.put(("audio", b"".join(self._frames)))
         else:
@@ -122,18 +134,28 @@ class Listener(threading.Thread):
                 recent.clear()
             self._frames.append(frame)
             self._count += 1
+            if self._count <= self._settle:
+                return
+            self._peak = max(self._peak, level)
             if level >= self._threshold:
                 self._voiced += 1
                 self._quiet = 0
                 if self._voiced >= 5:
                     self._speech = True
+                if self._speech:
+                    self._spoken += 1
             elif self._speech:
                 self._quiet += 1
             else:
                 self._voiced = max(0, self._voiced - 1)
             seconds = self._count * FRAME
             if self._speech and self._quiet * FRAME >= self.silence:
-                self._emit()
+                if self._spoken * FRAME < MIN_SPEECH:
+                    # 一瞬の物音(ボタンの音、机の振動など)だった。声ではないので待ち直す
+                    self._speech = False
+                    self._voiced = self._spoken = self._quiet = 0
+                else:
+                    self._emit()
             elif not self._speech and seconds >= self.wait:
                 self._emit()
             elif seconds >= self.max:
