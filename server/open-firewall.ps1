@@ -1,4 +1,4 @@
-# 端末から PC のサーバー(Ollama 11434 / VOICEVOX 50021)に届くように、Windows 側の受信を許可する。
+﻿# 端末から PC のサーバー(Ollama 11434 / VOICEVOX 50021)に届くように、Windows 側の受信を許可する。
 # 管理者の PowerShell で実行する。送信元は端末の IP アドレスだけに絞る。
 #   .\server\open-firewall.ps1 -DeviceIp 192.168.0.20
 #   .\server\open-firewall.ps1 -Remove        # 規則を消す

@@ -71,7 +71,21 @@ WSL2 は既定では PC の内側の別ネットワークにいるため、LAN �
 
    規則を消すときは `.\server\open-firewall.ps1 -Remove`。
 
-WSL は、ウィンドウを開いていないと停止することがあります。常時動かす場合は、Ubuntu のターミナルを開いたままにするか、ログオン時に `wsl -d Ubuntu` を起動するタスクを登録してください。
+   「スクリプトの実行が無効になっている」と出て実行できない場合は、その 1 回だけ許可して実行します。
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\server\open-firewall.ps1 -DeviceIp 192.168.0.20
+   ```
+
+4. ログオン時に WSL を起動して動かし続けるタスクを登録する(管理者でなくてよい)。
+
+   ```powershell
+   .\server\register-autostart.ps1
+   ```
+
+   WSL2 は、使っているプロセスが無くなると自動で停止し、コンテナも止まります。このタスクは何もしないプロセスを 1 つ動かし続けて、それを防ぎます。Docker とコンテナは WSL の起動とともに自動で立ち上がります。ディストリビューション名が `Ubuntu` でない場合は `-Distro 名前`、登録を消すときは `-Remove` を付けます。
+
+   PC を起動しただけでは始まりません。Windows に**ログオンした時点**で始まります。
 
 ### Linux の場合
 
