@@ -34,15 +34,17 @@ Module LLM に M5Stack 本体を重ねると、本体の画面に顔を出せま
 |---|---|
 | 待機 | ふつうの顔。5 分話しかけないと眠そうになる |
 | 起動語かボタンに反応した | 吹き出し「きいてるよ」 |
-| 答えを考えている | 首をかしげた顔、吹き出し「かんがえちゅう」 |
-| 話している | 感情に合わせた顔(喜・怒・哀)で口を動かす |
+| 答えを考えている | 首をかしげた顔。吹き出しに、聞き取った言葉 |
+| 話している | 感情に合わせた顔(喜・怒・哀)で口を動かす。吹き出しは聞き取った言葉のまま |
+
+聞き取った言葉は、話し終わるまで吹き出しに出ています。12 文字を超えるときは横に流れます。60 文字より先は出ません。
 
 ### 仕組み
 
 アシスタントが状態と感情を 1 行の JSON にして、Module LLM の UART(重ねた本体と繋がっている線)へ流します。
 
 ```json
-{"face":{"state":"speaking","emotion":"happy","to":"kws.1000"}}
+{"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","to":"kws.1000"}}
 ```
 
 本体側のプログラムは、これを読んで顔を変えます。ボタンが押されたら、同じ線で合図を送り返します。Wi-Fi は使いません。
@@ -102,8 +104,11 @@ systemctl restart assistant
   ```bash
   python3 tools/face.py thinking
   python3 tools/face.py speaking happy
+  python3 tools/face.py thinking normal 今日の天気は   # 吹き出しに言葉を出す
   python3 tools/face.py idle
   ```
+
+  アシスタントが動いていると 5 秒以内に元の状態へ戻されます。じっくり見るときは `systemctl stop assistant` で止めてから試します。
 
 - UART のピンは本体の種類で決め打ちしています(Basic: 受信 16 / 送信 17、Core2: 13 / 14、CoreS3: 18 / 17)。
 

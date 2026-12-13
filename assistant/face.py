@@ -3,10 +3,11 @@
 StackFlow の sys ユニットは、ipc:///tmp/llm/5556.sock に届いたメッセージを
 そのまま UART(M5Stack 本体側)へ書き出す。そこへ 1 行の JSON を送る:
 
-  {"face":{"state":"speaking","emotion":"happy","to":"kws.1000"}}
+  {"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","to":"kws.1000"}}
 
 state  : idle(待機) / listening(聞き取り中) / thinking(考え中) / speaking(話し中)
 emotion: 設定 remote.emotions のタグ名(normal, happy, ...)
+text   : 聞き取った言葉(吹き出しに出す)。考え中と話し中のあいだだけ付く
 to     : 本体のボタンが押されたとき、本体が送り返す宛先(listener.py を参照)
 
 本体側のプログラムは m5stack-face/ にある。本体が無くても害はない(誰も読まないだけ)。
@@ -19,6 +20,13 @@ import threading
 import time
 
 UART_SOCKET = "/tmp/llm/5556.sock"
+MAX_TEXT = 60  # 吹き出しに出す文字数の上限(本体の受信バッファに収めるため)
+
+
+def clean(text):
+    """本体の簡易な JSON 読み取りを壊す文字を除き、長さを切り詰める。"""
+    text = "".join(ch for ch in text if ch not in '"\\{}' and ch >= " ")
+    return text[:MAX_TEXT]
 
 
 class Face:
@@ -32,6 +40,7 @@ class Face:
         self._lock = threading.Lock()
         self.state = None
         self.emotion = "normal"
+        self.text = ""       # 聞き取った言葉
         self.target = None   # ボタンの宛先(kws の work_id)
         self._sent_at = 0.0
 
@@ -45,13 +54,23 @@ class Face:
         except Exception:  # zmq が無い、など
             return None
 
-    def set(self, state, emotion=None):
-        """状態(と感情)を送る。前回と同じなら送らない。失敗しても会話は止めない。"""
+    def set(self, state, emotion=None, text=None):
+        """状態(と感情、聞き取った言葉)を送る。前回と同じなら送らない。
+
+        text は考え中と話し中のあいだ保たれ、待機か聞き取りに戻ると消える。
+        失敗しても会話は止めない。
+        """
         with self._lock:
             emotion = emotion or ("normal" if state != "speaking" else self.emotion)
-            if (state, emotion) == (self.state, self.emotion):
+            if state not in ("thinking", "speaking"):
+                text = ""
+            elif text is None:
+                text = self.text
+            else:
+                text = clean(text)
+            if (state, emotion, text) == (self.state, self.emotion, self.text):
                 return
-            self.state, self.emotion = state, emotion
+            self.state, self.emotion, self.text = state, emotion, text
             self._send()
 
     def keepalive(self, every=5.0):
@@ -62,10 +81,12 @@ class Face:
 
     def _send(self):
         face = {"state": self.state, "emotion": self.emotion}
+        if self.text:
+            face["text"] = self.text
         if self.target:
             face["to"] = self.target
         self._sent_at = time.monotonic()
         try:
-            self._sock.send((json.dumps({"face": face}) + "\n").encode("utf-8"))
+            self._sock.send((json.dumps({"face": face}, ensure_ascii=False) + "\n").encode("utf-8"))
         except self._zmq.ZMQError:
             pass

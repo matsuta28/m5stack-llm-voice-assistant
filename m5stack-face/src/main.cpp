@@ -1,9 +1,10 @@
 // Module LLM に重ねた M5Stack 本体(Basic / Gray、Core2)に顔を表示する。
 //
 // Module LLM 上のアシスタントが、UART で 1 行の JSON を送ってくる:
-//   {"face":{"state":"speaking","emotion":"happy","to":"kws.1000"}}
+//   {"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","to":"kws.1000"}}
 // state  : idle / listening / thinking / speaking
 // emotion: normal / happy / angry / sad / whisper
+// text   : 聞き取った言葉。考え中と話し中のあいだ、吹き出しに出す
 // to     : ボタンが押されたときに送り返す宛先
 // それ以外の JSON(StackFlow 自身のメッセージ)は無視する。
 //
@@ -23,6 +24,44 @@ static String state = "idle";
 static String emotion = "normal";
 static uint32_t lastChange = 0;
 static String target;  // ボタンの宛先。アシスタントから届くまでは空
+
+// 聞き取った言葉。吹き出しに収まらない長さなら、横に流して見せる
+static const int BALLOON_CHARS = 12;      // 吹き出しに一度に出す文字数
+static String heard;
+static int heardChars = 0;                // heard の文字数(バイト数ではない)
+static int scrollAt = 0;
+static uint32_t nextScroll = 0;
+static char balloon[BALLOON_CHARS * 4 + 1];  // Avatar に渡す文字列(場所を動かさない)
+
+// UTF-8 の文字列から、from 文字目から count 文字ぶんを balloon に写す
+static void fillBalloon(const String &text, int from, int count) {
+  const char *p = text.c_str();
+  int index = 0, out = 0;
+  while (*p && index < from + count) {
+    int len = ((*p & 0x80) == 0) ? 1 : ((*p & 0xE0) == 0xC0) ? 2 : ((*p & 0xF0) == 0xE0) ? 3 : 4;
+    if (index >= from) {
+      for (int i = 0; i < len && p[i]; i++) balloon[out++] = p[i];
+    }
+    p += len;
+    index++;
+  }
+  balloon[out] = 0;
+}
+
+static int countChars(const String &text) {
+  int n = 0;
+  for (const char *p = text.c_str(); *p; p++) {
+    if ((*p & 0xC0) != 0x80) n++;
+  }
+  return n;
+}
+
+static void showHeard() {
+  scrollAt = 0;
+  nextScroll = millis() + 1500;  // 先頭をしばらく見せてから流す
+  fillBalloon(heard, 0, BALLOON_CHARS);
+  avatar.setSpeechText(balloon);
+}
 
 // 受信中の JSON(波かっこの対応で 1 個を切り出す)
 static String buffer;
@@ -47,9 +86,11 @@ static void apply() {
     avatar.setSpeechText("きいてるよ");
   } else if (state == "thinking") {
     avatar.setExpression(Expression::Doubt);
-    avatar.setSpeechText("かんがえちゅう");
+    if (heard.length()) showHeard();
+    else avatar.setSpeechText("かんがえちゅう");
   } else if (state == "speaking") {
-    avatar.setSpeechText("");
+    if (heard.length()) showHeard();
+    else avatar.setSpeechText("");
     if (emotion == "happy") avatar.setExpression(Expression::Happy);
     else if (emotion == "angry") avatar.setExpression(Expression::Angry);
     else if (emotion == "sad") avatar.setExpression(Expression::Sad);
@@ -68,10 +109,16 @@ static void handle(const String &json) {
   if (e.length() == 0) e = "normal";
   String to = field(json, "to");
   // 同じ状態が定期的に送り直されてくるので、変わったときだけ描き直す
-  bool changed = (s != state) || (e != emotion) || (to.length() && to != target);
+  String text = field(json, "text");
+  bool sameFace = (s == state) && (e == emotion);
+  bool changed = !sameFace || (text != heard) || (to.length() && to != target);
   if (to.length()) target = to;
   state = s;
   emotion = e;
+  if (text != heard) {
+    heard = text;
+    heardChars = countChars(heard);
+  }
   if (changed) apply();
 }
 
@@ -132,6 +179,15 @@ void loop() {
   readUart();
 
   uint32_t now = millis();
+  if (heardChars > BALLOON_CHARS && (state == "thinking" || state == "speaking") && now >= nextScroll) {
+    // 長い言葉は 1 文字ずつ流し、最後まで行ったら先頭に戻る
+    bool atEnd = scrollAt + BALLOON_CHARS >= heardChars;
+    scrollAt = atEnd ? 0 : scrollAt + 1;
+    bool nowEnd = scrollAt + BALLOON_CHARS >= heardChars;
+    nextScroll = now + ((scrollAt == 0 || nowEnd) ? 1500 : 250);
+    fillBalloon(heard, scrollAt, BALLOON_CHARS);
+    avatar.setSpeechText(balloon);
+  }
   if (state == "speaking") {
     // 口パク。声の大きさは分からないので、それらしく動かす
     static uint32_t nextMouth = 0;

@@ -92,11 +92,11 @@ class Assistant:
 
     # --- 顔(重ねた M5Stack の画面) ----------------------------------
 
-    def show(self, state, emotion_name=None):
-        """顔の状態を変える。顔が無ければ何もしない。"""
+    def show(self, state, emotion_name=None, text=None):
+        """顔の状態を変える。text は聞き取った言葉。顔が無ければ何もしない。"""
         if self.face:
             self._face_at = time.monotonic()
-            self.face.set(state, emotion_name)
+            self.face.set(state, emotion_name, text)
 
     def tick(self):
         """定期的に呼ぶ。話し終わったら、また聞き逃したら、顔を待機に戻す。"""
@@ -259,7 +259,7 @@ def heard(assistant, text):
         assistant.show("idle")
         return
     print(f"あなた: {text}")
-    assistant.show("thinking")
+    assistant.show("thinking", text=text)
     assistant.handle(text)
 
 
