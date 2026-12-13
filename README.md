@@ -36,7 +36,8 @@ PC が落ちていても、端末内のモデルで応答は続きます。
 
 1. [端末のセットアップ](docs/device-setup.md): StackFlow の更新、日本語モデルの導入、自動起動。ここまでで端末単体のアシスタントが動きます。
 2. [PC 側サーバーのセットアップ](docs/server-setup.md): Docker で Ollama と VOICEVOX を起動し、端末から繋ぎます。
-3. うまくいかないときは [困ったとき](docs/troubleshooting.md)。
+3. [表情を付ける](docs/face-setup.md)(任意): 答えの内容で声のスタイルを変え、重ねた M5Stack Basic の画面に顔を出します。
+4. うまくいかないときは [困ったとき](docs/troubleshooting.md)。
 
 ## 実機なしで試す
 
@@ -56,6 +57,9 @@ python -m assistant.main --text
 | `assistant/pipeline.py` | 端末内ユニット(kws / vad / whisper / llm / melotts)の組み立て |
 | `assistant/remote.py` | PC の Ollama と VOICEVOX を呼ぶクライアント |
 | `assistant/player.py` | 端末のスピーカーで PCM を再生 |
+| `assistant/emotion.py` | 応答の感情タグ(声のスタイルと顔の表情を選ぶ) |
+| `assistant/face.py` | 重ねた M5Stack へ状態と感情を送る |
+| `m5stack-face/` | 重ねた M5Stack 本体(Basic)で顔を表示するプログラム |
 | `config.json` | 設定(例示用)。自分の値は `config.local.json` に書く |
 | `deploy/` | 端末のインストールスクリプトと systemd ユニット |
 | `server/` | PC 側の `docker-compose.yml` とセットアップスクリプト |
@@ -70,6 +74,8 @@ python -m assistant.main --text
 | PC の LLM と VOICEVOX を使った応答(最初の文まで 0.5〜0.7 秒) | 実機で確認 |
 | PC で合成した音声を端末のスピーカーで再生 | 実機で確認 |
 | PC に繋がらないときのフォールバック | 実機で確認(LLM の時間切れ時) |
+| 答えの内容に合わせた声のスタイル切り替え | 実機で確認(ログ上。happy / sad が選ばれ、再生された) |
+| M5Stack Basic での顔の表示 | **未確認**(ビルドのみ) |
 | 応答の途中で、声による割り込み | **できない**(下の制約を参照) |
 
 ## 制約

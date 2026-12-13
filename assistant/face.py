@@ -1,4 +1,4 @@
-"""上に重ねた M5Stack(Core2 など)の画面に、状態と感情を知らせる。
+"""上に重ねた M5Stack 本体(Basic など)の画面に、状態と感情を知らせる。
 
 StackFlow の sys ユニットは、ipc:///tmp/llm/5556.sock に届いたメッセージを
 そのまま UART(M5Stack 本体側)へ書き出す。そこへ 1 行の JSON を送る:
@@ -8,7 +8,7 @@ StackFlow の sys ユニットは、ipc:///tmp/llm/5556.sock に届いたメッ�
 state  : idle(待機) / listening(聞き取り中) / thinking(考え中) / speaking(話し中)
 emotion: 設定 remote.emotions のタグ名(normal, happy, ...)
 
-本体側のプログラムは core2/ にある。本体が無くても害はない(誰も読まないだけ)。
+本体側のプログラムは m5stack-face/ にある。本体が無くても害はない(誰も読まないだけ)。
 これは公開 API ではなく StackFlow のソースから読み取った仕様。端末上でのみ動く。
 """
 
