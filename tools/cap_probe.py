@@ -10,6 +10,7 @@ StackFlow が配っているマイク音声(ipc:///tmp/llm/pcm.cap.socket)を横
 import argparse
 import math
 import pathlib
+import random
 import struct
 import sys
 import time
@@ -35,6 +36,8 @@ def main():
     parser.add_argument("--tone", type=float, default=3.0)
     parser.add_argument("--total", type=float, default=8.0)
     parser.add_argument("--level", type=float, default=0.3)
+    parser.add_argument("--signal", choices=["tone", "noise"], default="noise",
+                        help="noise のほうが話し声に近く、エコー除去の効きを見やすい")
     args = parser.parse_args()
 
     import zmq
@@ -45,8 +48,12 @@ def main():
     player = Player.create()
 
     n = int(RATE * args.tone)
-    tone = struct.pack("<%dh" % n, *[
-        int(32767 * args.level * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(n)])
+    if args.signal == "tone":
+        samples = [int(32767 * args.level * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(n)]
+    else:
+        rnd = random.Random(0)
+        samples = [int(32767 * args.level * rnd.uniform(-1, 1)) for _ in range(n)]
+    tone = struct.pack("<%dh" % n, *samples)
 
     start = time.monotonic()
     played = False
