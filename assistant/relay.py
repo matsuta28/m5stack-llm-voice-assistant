@@ -126,6 +126,7 @@ class Relay:
         self._zmq = zmq
         self.baud = int(cfg.get("baud", 2000000))
         self.target = None
+        self.on_ready = None   # 本体が Wi-Fi に繋がったときに呼ぶ関数
         self.wifi = None   # まだ本体から状態が届いていない
         self.ip = None
         self._status_at = 0.0
@@ -261,8 +262,11 @@ class Relay:
             else:
                 print(f"(中継: 本体と通信できていますが、本体が Wi-Fi に繋がっていません。"
                       f"UART {fields.get('baud')} bps、空きメモリ {fields.get('heap')} バイト)", flush=True)
+        came_up = wifi and not self.wifi
         self.wifi, self.ip = wifi, ip
         self._status_at = time.monotonic()
+        if came_up and self.on_ready:
+            threading.Thread(target=self.on_ready, daemon=True).start()
 
     # --- UART の速度合わせ(別スレッド) -------------------------------
 

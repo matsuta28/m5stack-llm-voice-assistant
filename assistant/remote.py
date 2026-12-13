@@ -54,6 +54,8 @@ class Remote:
         self._down_until = 0.0
         self._warm = False      # LLM が読み込み済みで、すぐ答えられる状態か
         self._warming = False
+        if relay is not None:
+            relay.on_ready = self._link_up
 
     def _open(self, req, timeout=30):
         """urllib の Request か URL を受け取り、応答を返す(urlopen の代わり)。"""
@@ -91,6 +93,15 @@ class Remote:
             self._warming = True
             threading.Thread(target=self.warm_up, daemon=True).start()
         return self._warm
+
+    def _link_up(self):
+        """中継が使えるようになった。繋がらなかった記録を消し、LLM の準備を始める。"""
+        self._down_until = 0.0
+        self._asr_down_until = 0.0
+        if self.available():
+            return
+        if self._warming:
+            print("(PC サーバーに繋がりました。LLM を準備中です)", flush=True)
 
     def mark_down(self):
         self._warm = False
