@@ -42,7 +42,7 @@ date -u -s '2026-01-01 12:00:00'    # 現在の UTC を入れる
 
 ```bash
 apt-get update && apt-get install -y git
-git clone https://github.com/<あなたのアカウント>/m5stack-llm-voice-assistant /opt/voice-assistant
+git clone https://github.com/matsuta28/m5stack-llm-voice-assistant /opt/voice-assistant
 ```
 
 PC から 1 ファイルずつ送る場合は、シリアル経由の `tools/push.ps1` が使えます(小さいファイル向け)。
