@@ -19,7 +19,7 @@ import threading
 import time
 
 from . import config, emotion
-from .face import Face
+from .face import Face, lip_levels
 from .listener import Listener
 from .pipeline import PACKAGE_HINTS, Pipeline, missing_models
 from .player import Player
@@ -84,6 +84,8 @@ class Assistant:
         self.face = face
         self.listener = listener
         self._face_at = 0.0
+        self._play_end = 0.0   # 再生キューに積んだ音声が鳴り終わる見込みの時刻
+        self._lip_timers = []
         self.history = []
         self._worker = None
         self._cancel = threading.Event()
@@ -122,6 +124,22 @@ class Assistant:
                 self.show("idle")
         elif now - self._face_at > (12 if state == "listening" else 60):
             self.show("idle")
+
+    # --- 再生 ---------------------------------------------------------
+
+    def play(self, pcm):
+        """PCM を再生キューに積み、鳴り始める頃に口の動きを本体へ送る。"""
+        self.player.play(pcm)
+        now = time.monotonic()
+        start = max(now, self._play_end)
+        self._play_end = start + len(pcm) / 32000  # 16kHz・16bit・モノラル
+        if not self.face:
+            return
+        delay = start - now + self.cfg.get("face", {}).get("lip_delay", 0.1)
+        timer = threading.Timer(delay, self.face.lips, args=(lip_levels(pcm),))
+        timer.daemon = True
+        self._lip_timers = [t for t in self._lip_timers if t.is_alive()] + [timer]
+        timer.start()
 
     # --- 入口 ---------------------------------------------------------
 
@@ -182,6 +200,10 @@ class Assistant:
     def interrupt(self, force=False):
         """話している途中の応答を打ち切る。force なら端末の声も含めて必ず止める。"""
         self._cancel.set()
+        for timer in self._lip_timers:
+            timer.cancel()
+        self._lip_timers = []
+        self._play_end = 0.0
         if self.player and (force or self._worker is not None):
             try:
                 self.player.stop()
@@ -198,7 +220,7 @@ class Assistant:
         """定型の応答をしゃべる。PC が使えれば同じ声で、だめなら端末の声で。"""
         if self.player and self.remote and self.remote.available():
             try:
-                self.player.play(self.remote.synthesize(text))
+                self.play(self.remote.synthesize(text))
                 return
             except Exception as e:
                 print(f"(PC での合成に失敗、端末の声で話します: {e})", file=sys.stderr)
@@ -232,9 +254,9 @@ class Assistant:
                     mood = f", {feeling}" if styles else ""
                     print(f"アシスタント(PC, {time.monotonic() - started:.1f}秒{mood}): ", end="")
                 print(sentence, end="", flush=True)
-                if pcm:
-                    self.player.play(pcm)
                 self.show("speaking", feeling)
+                if pcm:
+                    self.play(pcm)
                 spoken.append(sentence)
         except Exception as e:
             if spoken:

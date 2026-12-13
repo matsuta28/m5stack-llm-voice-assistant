@@ -6,6 +6,8 @@
 // emotion: normal / happy / angry / sad / whisper
 // text   : 聞き取った言葉。考え中と話し中のあいだ、吹き出しに出す
 // to     : ボタンが押されたときに送り返す宛先
+// 話し中は、口の動きも届く。受け取った瞬間から 80 ミリ秒ごとに 1 つずつ再生する:
+//   {"lips":{"levels":"0258974210"}}     0 = 閉じる 〜 9 = 大きく開く
 // それ以外の JSON(StackFlow 自身のメッセージ)は無視する。
 //
 // ボタン: A = 聞き取りを始める(聞き取り中なら、そこで確定) / C = 中止
@@ -63,6 +65,14 @@ static void showHeard() {
   avatar.setSpeechText(balloon);
 }
 
+// 口の動き。届いていない間(端末内の声で話すとき)は、それらしく動かす
+static const uint32_t LIP_STEP_MS = 80;
+static char lips[401];
+static int lipCount = 0;
+static uint32_t lipStart = 0;
+static bool lipSync = false;   // この発話で口の動きが届いたか
+static int lipShown = -1;
+
 // 受信中の JSON(波かっこの対応で 1 個を切り出す)
 static String buffer;
 static int depth = 0;
@@ -80,6 +90,11 @@ static String field(const String &json, const char *key) {
 
 static void apply() {
   lastChange = millis();
+  if (state != "speaking") {
+    lipSync = false;
+    lipCount = 0;
+  }
+  lipShown = -1;
   avatar.setMouthOpenRatio(0);
   if (state == "listening") {
     avatar.setExpression(Expression::Neutral);
@@ -102,6 +117,14 @@ static void apply() {
 }
 
 static void handle(const String &json) {
+  if (json.indexOf("\"lips\"") >= 0) {
+    String levels = field(json, "levels");
+    lipCount = min((int)levels.length(), (int)sizeof(lips) - 1);
+    memcpy(lips, levels.c_str(), lipCount);
+    lipStart = millis();
+    lipSync = true;
+    return;
+  }
   if (json.indexOf("\"face\"") < 0) return;
   String s = field(json, "state");
   if (s.length() == 0) return;
@@ -188,8 +211,17 @@ void loop() {
     fillBalloon(heard, scrollAt, BALLOON_CHARS);
     avatar.setSpeechText(balloon);
   }
-  if (state == "speaking") {
-    // 口パク。声の大きさは分からないので、それらしく動かす
+  if (state == "speaking" && lipSync) {
+    // 届いた声の大きさに合わせて口を動かす。列が終わったら閉じる
+    int index = (now - lipStart) / LIP_STEP_MS;
+    int level = (index < lipCount) ? lips[index] - '0' : 0;
+    if (level != lipShown) {
+      lipShown = level;
+      float scale = (emotion == "whisper") ? 0.4f : 1.0f;
+      avatar.setMouthOpenRatio(constrain(level, 0, 9) / 9.0f * scale);
+    }
+  } else if (state == "speaking") {
+    // 声の大きさが届かないとき(端末内の声)は、それらしく動かす
     static uint32_t nextMouth = 0;
     if (now >= nextMouth) {
       float open = (emotion == "whisper") ? random(5, 35) / 100.0f : random(15, 100) / 100.0f;

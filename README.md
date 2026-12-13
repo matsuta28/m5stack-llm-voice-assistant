@@ -63,7 +63,7 @@ python -m assistant.main --text
 | `assistant/remote.py` | PC の音声認識、Ollama、VOICEVOX を呼ぶクライアント |
 | `assistant/player.py` | 端末のスピーカーで PCM を再生 |
 | `assistant/emotion.py` | 応答の感情タグ(声のスタイルと顔の表情を選ぶ) |
-| `assistant/face.py` | 重ねた M5Stack へ状態と感情を送る |
+| `assistant/face.py` | 重ねた M5Stack へ状態、感情、聞き取った言葉、口の動きを送る |
 | `m5stack-face/` | 重ねた M5Stack 本体(Basic)で顔を表示し、ボタンを送るプログラム |
 | `config.json` | 設定(例示用)。自分の値は `config.local.json` に書く |
 | `deploy/` | 端末のインストールスクリプトと systemd ユニット |

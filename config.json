@@ -46,6 +46,7 @@
     "max": 15
   },
   "face": {
-    "enabled": false
+    "enabled": false,
+    "lip_delay": 0.1
   }
 }

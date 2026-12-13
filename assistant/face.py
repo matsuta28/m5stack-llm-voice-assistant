@@ -10,6 +10,13 @@ emotion: 設定 remote.emotions のタグ名(normal, happy, ...)
 text   : 聞き取った言葉(吹き出しに出す)。考え中と話し中のあいだだけ付く
 to     : 本体のボタンが押されたとき、本体が送り返す宛先(listener.py を参照)
 
+話し中は、再生する音声の大きさも送る。本体はこれに合わせて口を動かす:
+
+  {"lips":{"levels":"0258974210"}}
+
+levels : 80 ミリ秒ごとの口の開き具合(0 = 閉じる 〜 9 = 大きく開く)。
+         本体は受け取った瞬間から順に再生するので、音が鳴り始める時刻に合わせて送る
+
 本体側のプログラムは m5stack-face/ にある。本体が無くても害はない(誰も読まないだけ)。
 これは公開 API ではなく StackFlow のソースから読み取った仕様。端末上でのみ動く。
 """
@@ -19,7 +26,11 @@ import os
 import threading
 import time
 
+from .level import rms
+
 UART_SOCKET = "/tmp/llm/5556.sock"
+LIP_STEP = 0.08   # 口の開き具合 1 つぶんの長さ(秒)。本体側と同じ値にする
+MAX_LIPS = 400    # 1 回に送れる個数(本体の受信バッファに収めるため)
 MAX_TEXT = 60  # 吹き出しに出す文字数の上限(本体の受信バッファに収めるため)
 
 
@@ -27,6 +38,17 @@ def clean(text):
     """本体の簡易な JSON 読み取りを壊す文字を除き、長さを切り詰める。"""
     text = "".join(ch for ch in text if ch not in '"\\{}' and ch >= " ")
     return text[:MAX_TEXT]
+
+
+def lip_levels(pcm, rate=16000):
+    """16bit モノラルの PCM から、LIP_STEP ごとの口の開き具合(0〜9 の数字の列)を作る。"""
+    size = int(rate * LIP_STEP) * 2
+    volumes = [rms(pcm[i:i + size]) for i in range(0, len(pcm), size)]
+    peak = max(volumes, default=0)
+    if peak <= 0:
+        return ""
+    # 小さい音でも口が動いて見えるよう、0.6 乗で持ち上げる
+    return "".join(str(min(9, int(10 * (v / peak) ** 0.6))) for v in volumes)[:MAX_LIPS]
 
 
 class Face:
@@ -72,6 +94,16 @@ class Face:
                 return
             self.state, self.emotion, self.text = state, emotion, text
             self._send()
+
+    def lips(self, levels):
+        """口の開き具合の列を送る。本体は受け取った瞬間から再生する。"""
+        if not levels:
+            return
+        with self._lock:
+            try:
+                self._sock.send((json.dumps({"lips": {"levels": levels}}) + "\n").encode("utf-8"))
+            except self._zmq.ZMQError:
+                pass
 
     def keepalive(self, every=5.0):
         """本体があとから起動しても追いつけるよう、いまの状態を定期的に送り直す。"""

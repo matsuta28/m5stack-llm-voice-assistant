@@ -18,13 +18,14 @@ ipc:///tmp/llm/pcm.cap.socket で配っている。これを横から受け取�
 どちらも公開 API ではなく StackFlow のソースから読み取った仕様。端末上でのみ動く。
 """
 
-import audioop
 import collections
 import glob
 import json
 import os
 import queue
 import threading
+
+from .level import rms
 
 CAP_SOCKET = "/tmp/llm/pcm.cap.socket"
 BUTTON_SOCKETS = "/tmp/llm/*.sock.kws.inference_url"
@@ -103,7 +104,7 @@ class Listener(threading.Thread):
             self.events.put(("silence", None))
 
     def _on_frame(self, frame, recent, levels):
-        level = audioop.rms(frame, 2)
+        level = rms(frame)
         with self._lock:
             if not self._recording:
                 recent.append(frame)
