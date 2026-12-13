@@ -1,0 +1,42 @@
+# PC 側のサーバー: LLM(Ollama)と音声合成(VOICEVOX)。
+#   docker compose up -d
+#   docker compose exec ollama ollama pull gemma3:12b
+#
+# GPU が無い、または VOICEVOX の GPU 版が動かない場合:
+#   VOICEVOX_IMAGE=voicevox/voicevox_engine:cpu-latest docker compose up -d
+# とし、voicevox の deploy: ブロックは無視される(CPU 版は GPU を使わない)。
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      # モデルを読み込んだままにして、応答を速くする(-1 = 解放しない)
+      OLLAMA_KEEP_ALIVE: "-1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  voicevox:
+    image: ${VOICEVOX_IMAGE:-voicevox/voicevox_engine:nvidia-latest}
+    restart: unless-stopped
+    ports:
+      - "50021:50021"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  ollama:

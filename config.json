@@ -1,19 +1,15 @@
 {
   "host": "127.0.0.1",
   "port": 10001,
-
   "wake_word": "HELLO",
   "language": "ja",
-
   "kws_model": "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
   "vad_model": "silero-vad",
   "asr_model": "whisper-tiny",
   "llm_model": "qwen2.5-0.5B-prefill-20e",
   "tts_model": "melotts-ja-jp",
-
   "max_token_len": 127,
   "system_prompt": "あなたは親切な音声アシスタントです。必ず日本語で、1〜2文で短く答えてください。",
-
   "audio": {
     "capcard": 0,
     "capdevice": 0,
@@ -21,5 +17,18 @@
     "playcard": 0,
     "playdevice": 1,
     "playVolume": 0.8
+  },
+  "remote": {
+    "enabled": false,
+    "llm_url": "http://192.168.0.10:11434",
+    "llm_model": "gemma3:12b",
+    "tts_url": "http://192.168.0.10:50021",
+    "speaker": 3,
+    "speed": 1.0,
+    "volume": 1.0,
+    "max_tokens": 200,
+    "max_history": 6,
+    "timeout": 30,
+    "system_prompt": "あなたは家庭用の音声アシスタントです。答えは音声で読み上げられます。必ず日本語の話し言葉で、1〜3文で簡潔に答えてください。記号、箇条書き、絵文字、マークダウンは使わないでください。"
   }
 }

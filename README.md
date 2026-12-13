@@ -1,105 +1,85 @@
-# LLM630 Compute Kit オフライン音声アシスタント
+# M5Stack Module LLM 音声アシスタント
 
-M5Stack LLM630 Compute Kit の StackFlow を Python から組み立てて、クラウドなしで日本語会話する音声アシスタントです。
-標準ライブラリだけで動きます(Python 3.8 以上)。
+M5Stack の Module LLM(AX630C)を使った、日本語の音声アシスタントです。
+端末単体でもオフラインで動き、LAN 上の PC があれば、賢い LLM と VOICEVOX の声に切り替わります。
+
+「ヘロウ」と呼びかけてから、日本語で質問します。
+
+## 分担
+
+| 役割 | 担当 |
+|---|---|
+| 起動語の検出、発話区間の検出、音声認識(whisper-tiny) | 端末 |
+| 時刻・日付などの即答 | 端末 |
+| LLM(gemma3:12b など) | PC(Ollama) |
+| 音声合成 | PC(VOICEVOX) |
+| 再生 | 端末 |
+| PC に繋がらないときの LLM と音声合成(Qwen2.5-0.5B、MeloTTS) | 端末 |
 
 ```
-マイク → kws(起動語) → vad → whisper(日本語) →[Python]→ llm → melotts(日本語) → スピーカー
+[端末] 起動語 → 発話検出 → 音声認識 → テキスト
+   ├─ 時刻など         → 端末が即答
+   ├─ PC に繋がる      → [PC] LLM → 1 文ごとに VOICEVOX → [端末] 再生
+   └─ PC に繋がらない  → [端末] LLM → MeloTTS
 ```
 
-「HELLO」と呼びかけてから日本語で話すと、認識結果を Python が受け取り、LLM に渡します。
-LLM の出力は音声合成に直結していて、そのまま読み上げられます。
-時刻と日付の質問だけは LLM を通さず Python が答えます([assistant/main.py](assistant/main.py) の `local_answer`)。
-
-## 状態
-
-- 実機は **Module LLM**(AX630C、システム用メモリ 1GB)。StackFlow を 1.3 から現行版(lib-llm 1.10)へ更新し、whisper-tiny・silero-vad・melotts-ja-jp を追加済み。
-- 実機で確認済み: テキストモードで日本語の応答が返ること、音声モードで全ユニット(kws / vad / whisper / llm / melotts)が読み込めること。
-- 音声での会話も実機で確認済み(起動語 → 日本語の質問 → 日本語音声で応答)。
-- 起動語は既定の感度では反応しなかったため、[tools/kws_sensitivity.py](tools/kws_sensitivity.py) でしきい値 0.1・重み 2.0 に変更してある。英語寄りの発音(ヘロウ)で呼びかける。
-- スピーカー確認は [tools/say.py](tools/say.py)、マイク確認は [tools/mic_level.py](tools/mic_level.py)、端末へのファイル転送は [tools/push.ps1](tools/push.ps1)。
-- コードは端末の `/opt/voice-assistant` に転送済み。自動起動(systemd)はまだ有効にしていない。
-- 端末の時計は再起動で戻る可能性がある。端末上で動かすと時刻の応答がずれるので、その場合は NTP を設定する。
-- PC から端末を操作するには、シリアル経由の [tools/serial.ps1](tools/serial.ps1) か、LAN 越しの `--host <端末のIP>` を使う。
+LAN を流れるのは、質問のテキストと合成済みの音声だけです。マイクの音声は端末から出ません。
+PC が落ちていても、端末内のモデルで応答は続きます。
 
 ## 必要なもの
 
-- LLM630 Compute Kit(マイクとスピーカーを 5 ピンの音声端子に接続)
-- 端末へのログイン手段(USB-C の ADB、または SSH)
+- M5Stack Module LLM と、付属のデバッグ基板または LLM Mate
+- LAN とルーター(初回のセットアップでインターネット接続が必要)
+- (任意)NVIDIA の GPU を積んだ PC。Windows + WSL2、または Linux
 
-## 1. 端末の準備(LLM630 上で実行)
+## セットアップ
 
-```bash
-wget -qO /etc/apt/keyrings/StackFlow.gpg https://repo.llm.m5stack.com/m5stack-apt-repo/key/StackFlow.gpg
-echo 'deb [arch=arm64 signed-by=/etc/apt/keyrings/StackFlow.gpg] https://repo.llm.m5stack.com/m5stack-apt-repo jammy ax630c' > /etc/apt/sources.list.d/StackFlow.list
-apt update
-apt install lib-llm llm-sys llm-audio llm-kws llm-vad llm-whisper llm-llm llm-melotts
-apt install llm-model-whisper-tiny llm-model-melotts-ja-jp llm-model-qwen2.5-0.5b-prefill-20e
-```
-
-起動語と VAD のモデルは `apt list | grep llm-model` で名前を確認して入れてください。
-
-## 2. 転送
-
-PC からこのフォルダーごと `/opt/voice-assistant` にコピーします。
-
-```powershell
-scp -r assistant tools deploy config.json root@<端末のIP>:/opt/voice-assistant/
-```
-
-## 3. 段階的に動かす
-
-```bash
-cd /opt/voice-assistant
-python3 tools/check_device.py          # ① 疎通と導入済みモデルの一覧
-python3 -m assistant.main --text       # ② キーボードで質問 → 文字と音声で応答
-python3 -m assistant.main              # ③ 音声で会話
-```
-
-PC から LAN 越しに動かすこともできます(音は端末側で鳴ります)。
-
-```powershell
-python -m assistant.main --host <端末のIP> --text
-```
-
-前回の実行が異常終了してユニットが残っているときは `--reset` を付けます。
-
-## 4. 自動起動
-
-```bash
-cp deploy/assistant.service /etc/systemd/system/
-systemctl enable --now assistant
-journalctl -u assistant -f
-```
-
-## 設定([config.json](config.json))
-
-| 項目 | 内容 |
-|---|---|
-| `wake_word` | 起動語。英語・大文字のみ(日本語の起動語モデルは無い) |
-| `llm_model` ほか | `check_device.py` の一覧に出る名前を指定 |
-| `max_token_len` | 応答の長さ。小さいほど速く短い |
-| `system_prompt` | LLM への指示 |
-| `audio` | 録音・再生デバイス番号と音量 |
-
-## 実機で確かめること
-
-1. **モデル名**: `check_device.py` の一覧と `config.json` の名前が一致するか。起動時に不足モデルの警告が出ます。
-2. **音声デバイス番号**: `audio` の `capcard` / `playcard` などは Module LLM の既定値です。LLM630 で音が出ない・拾えない場合は `arecord -l` / `aplay -l` で番号を確認します。
-3. **whisper の出力形式**: 認識結果は `asr.utf-8`(文字列)を想定しています。違う形で届いた場合は `main.py` の `recognized_text` を合わせます。
-4. **メモリ**: whisper + LLM + melotts を同時に載せます。setup でメモリ不足のエラーが出たら、`max_token_len` を下げるか、より小さい LLM モデルにします。
+1. [端末のセットアップ](docs/device-setup.md): StackFlow の更新、日本語モデルの導入、自動起動。ここまでで端末単体のアシスタントが動きます。
+2. [PC 側サーバーのセットアップ](docs/server-setup.md): Docker で Ollama と VOICEVOX を起動し、端末から繋ぎます。
+3. うまくいかないときは [困ったとき](docs/troubleshooting.md)。
 
 ## 実機なしで試す
 
-```powershell
-python tools/mock_stackflow.py
-```
+Python 3.8 以上があれば、模擬サーバーで動きを確かめられます(標準ライブラリのみ)。
 
-```powershell
+```bash
+python tools/mock_stackflow.py &
 python -m assistant.main --text
 ```
 
-## 次の拡張
+## 構成
 
-- Core2 / Basic を子機にして、状態(待機・聞き取り中・発話中)と字幕を表示する。Core2 のタッチを起動語の代わりにすれば、日本語だけで操作できる。
-- `local_answer` にタイマーや天気(センサー値)などの定型応答を足す。
+| パス | 内容 |
+|---|---|
+| `assistant/main.py` | 本体。答え方の選択、打ち切り、フォールバック |
+| `assistant/stackflow.py` | StackFlow の TCP JSON API クライアント |
+| `assistant/pipeline.py` | 端末内ユニット(kws / vad / whisper / llm / melotts)の組み立て |
+| `assistant/remote.py` | PC の Ollama と VOICEVOX を呼ぶクライアント |
+| `assistant/player.py` | 端末のスピーカーで PCM を再生 |
+| `config.json` | 設定(例示用)。自分の値は `config.local.json` に書く |
+| `deploy/` | 端末のインストールスクリプトと systemd ユニット |
+| `server/` | PC 側の `docker-compose.yml` とセットアップスクリプト |
+| `tools/` | 確認用ツール(スピーカー、マイク、起動語の感度、模擬サーバー、シリアル転送) |
+
+## 確認できていること
+
+| 項目 | 状態 |
+|---|---|
+| 端末単体での日本語会話(起動語 → 認識 → LLM → 音声) | 実機で確認 |
+| 電源投入時の自動起動 | 実機で確認 |
+| PC の LLM と VOICEVOX を使った応答(最初の文まで 0.3〜0.7 秒) | PC 上で確認(端末は模擬) |
+| PC に繋がらないときのフォールバック | PC 上で確認(端末は模擬) |
+| PC で合成した音声を端末のスピーカーで再生 | **未確認** |
+| 応答の途中で起動語による打ち切り | **未確認** |
+
+## 制約
+
+- 起動語は英語と中国語のモデルしかありません。日本語の起動語は使えません。
+- 端末内の LLM は 0.5B 級で、知識は当てになりません。
+- `assistant/player.py` は StackFlow の公開されていない内部 RPC を使っています。StackFlow の更新で動かなくなる可能性があります。
+- Ollama と VOICEVOX には認証がありません。LAN の外には公開しないでください。
+
+## ライセンスとクレジット
+
+コードは MIT ライセンスです。
+VOICEVOX の音声を使ったものを公開する場合は、キャラクターごとの利用規約に従い、「VOICEVOX:ずんだもん」のようなクレジットを表記してください。
