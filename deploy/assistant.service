@@ -1,0 +1,18 @@
+[Unit]
+Description=Offline voice assistant (StackFlow)
+After=network.target llm-sys.service
+Wants=llm-sys.service
+
+[Service]
+WorkingDirectory=/opt/voice-assistant
+# 時刻の応答を日本時間にする(端末全体のタイムゾーンは変えない)
+Environment=TZ=Asia/Tokyo
+# StackFlow の起動を待ってから始める。--reset で前回の残りユニットを片付ける
+ExecStartPre=/bin/sleep 10
+TimeoutStartSec=120
+ExecStart=/usr/bin/python3 -u -m assistant.main --reset
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
