@@ -1,4 +1,4 @@
-﻿# 端末から PC のサーバー(Ollama 11434 / VOICEVOX 50021)に届くように、Windows 側の受信を許可する。
+﻿# 端末から PC のサーバー(Ollama 11434 / VOICEVOX 50021 / 音声認識 50022)に届くように、Windows 側の受信を許可する。
 # 管理者の PowerShell で実行する。送信元は端末の IP アドレスだけに絞る。
 #   .\server\open-firewall.ps1 -DeviceIp 192.168.0.20
 #   .\server\open-firewall.ps1 -Remove        # 規則を消す
@@ -10,7 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $name = 'voice-assistant-server'
-$ports = 11434, 50021
+$ports = 11434, 50021, 50022
 $wslVmId = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'   # WSL の仮想マシンを指す固定値
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()

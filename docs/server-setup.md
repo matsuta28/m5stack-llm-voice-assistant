@@ -29,7 +29,7 @@ Docker Engine と NVIDIA Container Toolkit が入り、最後にコンテナか�
 
 ```bash
 cd server
-sudo docker compose up -d                              # 初回は約 17GB をダウンロード
+sudo docker compose up -d --build                      # 初回は約 20GB をダウンロード
 sudo docker compose exec ollama ollama pull gemma3:12b # 約 8GB
 ```
 
@@ -38,13 +38,16 @@ sudo docker compose exec ollama ollama pull gemma3:12b # 約 8GB
 ```bash
 curl -s localhost:50021/version       # VOICEVOX のバージョン
 curl -s localhost:11434/api/version   # Ollama のバージョン
+curl -s localhost:50022/health        # 音声認識。{"model": "large-v3-turbo", "device": "cuda"}
 ```
 
-どちらも `restart: unless-stopped` なので、Docker が起動すれば自動で立ち上がります。
+音声認識は、初回の起動時にモデル(約 1.6GB)を取得します。終わるまで `/health` は応答しません。進み具合は `sudo docker compose logs -f asr` で見られます。
+
+どれも `restart: unless-stopped` なので、Docker が起動すれば自動で立ち上がります。
 
 ## 3. LAN からのアクセスを許可する
 
-端末(Module LLM)から PC のポート 11434 と 50021 に届くようにします。
+端末(Module LLM)から PC のポート 11434、50021、50022 に届くようにします。
 
 ### Windows(WSL2)の場合
 
@@ -89,15 +92,15 @@ WSL2 は既定では PC の内側の別ネットワークにいるため、LAN �
 
 ### Linux の場合
 
-ファイアウォール(ufw など)を使っているなら、端末の IP からの 2 ポートを許可します。
+ファイアウォール(ufw など)を使っているなら、端末の IP からの 3 ポートを許可します。
 
 ```bash
-sudo ufw allow from 192.168.0.20 to any port 11434,50021 proto tcp
+sudo ufw allow from 192.168.0.20 to any port 11434,50021,50022 proto tcp
 ```
 
 ### 共通の注意
 
-- Ollama と VOICEVOX には認証がありません。**許可する送信元は端末の IP だけにして、インターネットには公開しないでください。**
+- Ollama、VOICEVOX、音声認識サーバーには認証がありません。**許可する送信元は端末の IP だけにして、インターネットには公開しないでください。**
 - PC と端末の IP アドレスが変わると繋がらなくなります。ルーターで DHCP の固定割り当てを設定しておくと安定します。
 
 ## 4. 端末に PC のアドレスを教える
@@ -109,10 +112,13 @@ sudo ufw allow from 192.168.0.20 to any port 11434,50021 proto tcp
   "remote": {
     "enabled": true,
     "llm_url": "http://192.168.0.10:11434",
-    "tts_url": "http://192.168.0.10:50021"
+    "tts_url": "http://192.168.0.10:50021",
+    "asr_url": "http://192.168.0.10:50022"
   }
 }
 ```
+
+`asr_url` を書くと、起動語かボタンのあとに録音した 1 発話を PC に送って認識します。書かなければ、音声認識は端末内(whisper-tiny)のままで、音声は端末から出ません。
 
 ```bash
 systemctl restart assistant
@@ -128,6 +134,29 @@ curl -s localhost:50021/speakers | python3 -c "import json,sys; [print(st['id'],
 ```
 
 VOICEVOX の音声は、キャラクターごとに利用規約があります。作ったものを公開する場合は「VOICEVOX:ずんだもん」のようなクレジット表記が必要です。各キャラクターの規約を確認してください。
+
+## 音声認識を変える
+
+PC の音声認識は [faster-whisper](https://github.com/SYSTRAN/faster-whisper) で、既定のモデルは `large-v3-turbo`(VRAM 約 2GB)です。`server/.env` に書いて変えられます。
+
+```bash
+ASR_MODEL=large-v3            # より正確だが重い(VRAM 約 4GB)
+ASR_MODEL=small               # 軽い
+ASR_PROMPT=ずんだもん、VOICEVOX   # よく使う固有名詞を書いておくと、聞き取られやすくなる
+```
+
+```bash
+sudo docker compose up -d asr
+```
+
+聞き取りの切り出し方は、端末の `config.local.json` の `listen` で調整します。
+
+| 項目 | 既定 | 意味 |
+|---|---|---|
+| `level` | 80 | これより大きい音を声とみなす。周りがうるさくて録音が終わらないときは上げる |
+| `silence` | 0.9 | 話し終わりとみなす無音の長さ(秒)。途中で切られるなら長くする |
+| `wait` | 6 | 話し始めを待つ長さ(秒) |
+| `max` | 15 | 1 発話の上限(秒) |
 
 ## LLM を変える
 

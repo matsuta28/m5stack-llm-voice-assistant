@@ -1,5 +1,5 @@
-# PC 側のサーバー: LLM(Ollama)と音声合成(VOICEVOX)。
-#   docker compose up -d
+# PC 側のサーバー: LLM(Ollama)、音声合成(VOICEVOX)、音声認識(faster-whisper)。
+#   docker compose up -d --build
 #   docker compose exec ollama ollama pull gemma3:12b
 #
 # GPU が無い、または VOICEVOX の GPU 版が動かない場合:
@@ -38,5 +38,26 @@ services:
               count: all
               capabilities: [gpu]
 
+  asr:
+    build: ./asr
+    restart: unless-stopped
+    ports:
+      - "50022:50022"
+    volumes:
+      - asr:/root/.cache/huggingface
+    environment:
+      # 軽くしたいときは small や medium、日本語特化なら kotoba-tech/kotoba-whisper-v2.0-faster
+      ASR_MODEL: ${ASR_MODEL:-large-v3-turbo}
+      ASR_DEVICE: ${ASR_DEVICE:-auto}
+      ASR_PROMPT: ${ASR_PROMPT:-}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 volumes:
   ollama:
+  asr:

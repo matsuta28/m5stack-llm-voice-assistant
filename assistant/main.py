@@ -1,9 +1,10 @@
 """音声アシスタント本体。
 
-  python3 -m assistant.main            # 音声で会話(起動語 → 質問)
+  python3 -m assistant.main            # 音声で会話(起動語かボタン → 質問)
   python3 -m assistant.main --text     # キーボードで質問(マイク無しで試す)
   python3 -m assistant.main --host 192.168.x.x   # PC から LAN 越しに動かす
 
+聞き取りは、PC に繋がれば PC の音声認識、繋がらなければ端末内の whisper を使う。
 質問への答え方は 3 通りで、上から順に試す。
   1. 時刻・日付など       → 端末の Python が即答
   2. PC に繋がる          → PC の LLM(Ollama)と音声合成(VOICEVOX)
@@ -19,6 +20,7 @@ import time
 
 from . import config, emotion
 from .face import Face
+from .listener import Listener
 from .pipeline import PACKAGE_HINTS, Pipeline, missing_models
 from .player import Player
 from .remote import Remote, RemoteError
@@ -74,12 +76,13 @@ def report_error(msg):
 class Assistant:
     """質問を受け取り、答え方を選んで実行する。"""
 
-    def __init__(self, pipeline, cfg, remote=None, player=None, face=None):
+    def __init__(self, pipeline, cfg, remote=None, player=None, face=None, listener=None):
         self.pipeline = pipeline
         self.cfg = cfg
         self.remote = remote
         self.player = player
         self.face = face
+        self.listener = listener
         self._face_at = 0.0
         self.history = []
         self._worker = None
@@ -97,8 +100,13 @@ class Assistant:
 
     def tick(self):
         """定期的に呼ぶ。話し終わったら、また聞き逃したら、顔を待機に戻す。"""
-        if not self.face or self.face.state in (None, "idle"):
+        if not self.face:
             return
+        self.face.keepalive()
+        if self.face.state in (None, "idle"):
+            return
+        if self.listener and self.listener.recording:
+            return  # 録音の終わりは listener が知らせる
         now = time.monotonic()
         state = self.face.state
         if state == "speaking":
@@ -139,10 +147,42 @@ class Assistant:
         print("アシスタント(端末): ", end="", flush=True)
         self.pipeline.ask(text)
 
-    def interrupt(self):
-        """話している途中の応答を打ち切る(起動語で呼ばれる)。"""
+    # --- 聞き取り -----------------------------------------------------
+
+    def listen(self):
+        """話している途中なら止めて、録音を始める(起動語かボタンで呼ばれる)。"""
+        playing = False
+        if self.player:
+            try:
+                playing = self.player.playing()
+            except Exception:
+                pass
+        self.interrupt(force=True)
+        self.show("listening")
+        if self.listener:
+            # 止めた直後はスピーカーの余韻をマイクが拾うので、少し捨てる
+            self.listener.begin(skip=0.4 if playing else 0.0)
+
+    def recognize(self, pcm):
+        """録音を文字にする。PC で認識できたら文字列を返す。
+
+        端末の whisper に回した場合は None(結果はイベントで届く)。
+        """
+        if self.remote and self.remote.asr_available():
+            try:
+                started = time.monotonic()
+                text = self.remote.transcribe(pcm, language=self.cfg.get("language", "ja"))
+                print(f"(PC で認識: {len(pcm) / 32000:.1f}秒の音声 → {time.monotonic() - started:.1f}秒)")
+                return text
+            except RemoteError as e:
+                print(f"(PC で認識できないので端末で認識します: {e})", file=sys.stderr)
+        self.pipeline.transcribe(pcm)
+        return None
+
+    def interrupt(self, force=False):
+        """話している途中の応答を打ち切る。force なら端末の声も含めて必ず止める。"""
         self._cancel.set()
-        if self.player and self._worker is not None:
+        if self.player and (force or self._worker is not None):
             try:
                 self.player.stop()
             except Exception as e:  # 再生停止の失敗で会話を止めない
@@ -212,28 +252,71 @@ class Assistant:
                              {"role": "assistant", "content": answer}]
 
 
+def heard(assistant, text):
+    """認識できた質問に答え始める。空なら待機に戻る。"""
+    if not text:
+        print("(聞き取れませんでした)")
+        assistant.show("idle")
+        return
+    print(f"あなた: {text}")
+    assistant.show("thinking")
+    assistant.handle(text)
+
+
+def on_listener_event(assistant, kind, value):
+    """録音とボタンの出来事を処理する。"""
+    listener = assistant.listener
+    if kind == "button" and value == "A":
+        if listener.recording:
+            listener.finish()  # 話し終わりを待たずに確定
+        else:
+            print("\n(ボタンが押されました。どうぞ)")
+            assistant.listen()
+    elif kind == "button" and value == "C":
+        print("\n(ボタンで中止)")
+        listener.cancel()
+        assistant.interrupt(force=True)
+        assistant.show("idle")
+    elif kind == "silence":
+        print("(何も聞こえませんでした)")
+        assistant.show("idle")
+    elif kind == "audio":
+        assistant.show("thinking")
+        text = assistant.recognize(value)
+        if text is not None:
+            heard(assistant, text)
+
+
 def run_voice(client, pipeline, assistant, cfg):
-    print(f"準備完了。「{cfg['wake_word']}」と呼びかけてから話してください。(Ctrl+C で終了)")
+    listener = assistant.listener
+    how = f"「{cfg['wake_word']}」と呼びかけ" + ("るか、ボタン A を押し" if listener else "")
+    print(f"準備完了。{how}てから話してください。(Ctrl+C で終了)")
     while True:
         try:
             assistant.ask_local(assistant.fallbacks.get_nowait())
         except queue.Empty:
             pass
-        msg = client.next_event(timeout=0.3)
+        while listener:
+            try:
+                on_listener_event(assistant, *listener.events.get_nowait())
+            except queue.Empty:
+                break
+        msg = client.next_event(timeout=0.1 if listener else 0.3)
         assistant.tick()
         if msg is None or report_error(msg):
             continue
         work_id = msg.get("work_id", "")
         if work_id == pipeline.kws:
-            assistant.interrupt()
-            assistant.show("listening")
+            if listener and listener.recording:
+                continue  # もう聞いている
             print("\n(起動語を検出。どうぞ)")
+            assistant.listen()
         elif work_id == pipeline.whisper:
             text = recognized_text(msg)
-            if text:
-                print(f"あなた: {text}")
-                assistant.show("thinking")
-                assistant.handle(text)
+            if listener and text is not None:
+                heard(assistant, text.rstrip("."))
+            elif text:
+                heard(assistant, text)
         elif work_id == pipeline.llm:
             assistant.show("speaking", emotion.DEFAULT)
             print_llm_delta(msg)
@@ -289,7 +372,9 @@ def main(argv=None):
     except OSError as e:
         sys.exit(f"{host}:{cfg['port']} に接続できません: {e}")
 
-    pipeline = Pipeline(client, cfg, voice=voice)
+    # 端末上なら録音は自前で行う(PC での認識とボタンのため)。だめなら従来の繋ぎ方
+    listener = Listener.create(cfg.get("listen", {})) if voice else None
+    pipeline = Pipeline(client, cfg, voice=voice, capture=listener is not None)
     remote = player = None
     if cfg.get("remote", {}).get("enabled") and not args.local_only:
         remote = Remote(cfg["remote"])
@@ -304,7 +389,9 @@ def main(argv=None):
     face = Face.create(cfg.get("face", {}))
     if face:
         print("顔の表示: 有効(重ねた M5Stack へ状態を送ります)")
-    assistant = Assistant(pipeline, cfg, remote, player, face)
+    assistant = Assistant(pipeline, cfg, remote, player, face, listener)
+    if listener and remote and remote.asr_url:
+        print("音声認識: PC(繋がらないときは端末内)")
 
     try:
         client.ping()
@@ -318,6 +405,10 @@ def main(argv=None):
                 hint = PACKAGE_HINTS.get(name, "apt list | grep llm-model で探してください")
                 print(f"  {name}  →  {hint}", file=sys.stderr)
         pipeline.build()
+        if listener:
+            listener.start()
+        if face:
+            face.target = pipeline.kws  # ボタンの宛先を本体に知らせる
         assistant.show("idle")
         if voice:
             run_voice(client, pipeline, assistant, cfg)

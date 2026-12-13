@@ -35,6 +35,15 @@ python3 tools/mic_level.py /tmp/mic.wav
 
 発音は、日本語の「ハロー」より、英語寄りの「ヘロウ」のほうが通ります。
 
+M5Stack 本体を重ねているなら、ボタン A で起動語なしに聞き取りを始められます([face-setup.md](face-setup.md))。
+
+## 聞き間違いが多い
+
+- ログに `(PC で認識: …)` と出ているか確かめます。出ていなければ端末内の小さいモデル(whisper-tiny)で認識しています。`config.local.json` の `remote.asr_url` と、端末から `curl -s --max-time 3 http://<PCのIP>:50022/health` が返るかを確認します。
+- 話の途中で切られる → `listen.silence` を長くします。
+- いつまでも録音が終わらない(周りがうるさい)→ `listen.level` を上げます。
+- 固有名詞が聞き取られない → PC 側の `ASR_PROMPT` に書きます([server-setup.md](server-setup.md) の「音声認識を変える」)。
+
 ## 勝手に反応する
 
 感度を上げすぎています。しきい値を 0.1 と 0.25(既定)の間で上げてください。
@@ -46,6 +55,7 @@ python3 tools/mic_level.py /tmp/mic.wav
 ```bash
 curl -s --max-time 3 http://<PCのIP>:50021/version     # VOICEVOX
 curl -s --max-time 3 http://<PCのIP>:11434/api/version # Ollama
+curl -s --max-time 3 http://<PCのIP>:50022/health      # 音声認識
 ```
 
 - どちらも返らない → PC 側でコンテナが動いているか(`docker compose ps`)、ファイアウォールの規則があるか、規則の送信元 IP が端末の現在のアドレスと一致しているかを確認する。

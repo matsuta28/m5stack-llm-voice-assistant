@@ -3,10 +3,11 @@
 StackFlow の sys ユニットは、ipc:///tmp/llm/5556.sock に届いたメッセージを
 そのまま UART(M5Stack 本体側)へ書き出す。そこへ 1 行の JSON を送る:
 
-  {"face":{"state":"speaking","emotion":"happy"}}
+  {"face":{"state":"speaking","emotion":"happy","to":"kws.1000"}}
 
 state  : idle(待機) / listening(聞き取り中) / thinking(考え中) / speaking(話し中)
 emotion: 設定 remote.emotions のタグ名(normal, happy, ...)
+to     : 本体のボタンが押されたとき、本体が送り返す宛先(listener.py を参照)
 
 本体側のプログラムは m5stack-face/ にある。本体が無くても害はない(誰も読まないだけ)。
 これは公開 API ではなく StackFlow のソースから読み取った仕様。端末上でのみ動く。
@@ -15,6 +16,7 @@ emotion: 設定 remote.emotions のタグ名(normal, happy, ...)
 import json
 import os
 import threading
+import time
 
 UART_SOCKET = "/tmp/llm/5556.sock"
 
@@ -30,6 +32,8 @@ class Face:
         self._lock = threading.Lock()
         self.state = None
         self.emotion = "normal"
+        self.target = None   # ボタンの宛先(kws の work_id)
+        self._sent_at = 0.0
 
     @classmethod
     def create(cls, cfg):
@@ -48,8 +52,20 @@ class Face:
             if (state, emotion) == (self.state, self.emotion):
                 return
             self.state, self.emotion = state, emotion
-            line = json.dumps({"face": {"state": state, "emotion": emotion}}) + "\n"
-            try:
-                self._sock.send(line.encode("utf-8"))
-            except self._zmq.ZMQError:
-                pass
+            self._send()
+
+    def keepalive(self, every=5.0):
+        """本体があとから起動しても追いつけるよう、いまの状態を定期的に送り直す。"""
+        with self._lock:
+            if self.state and time.monotonic() - self._sent_at >= every:
+                self._send()
+
+    def _send(self):
+        face = {"state": self.state, "emotion": self.emotion}
+        if self.target:
+            face["to"] = self.target
+        self._sent_at = time.monotonic()
+        try:
+            self._sock.send((json.dumps({"face": face}) + "\n").encode("utf-8"))
+        except self._zmq.ZMQError:
+            pass

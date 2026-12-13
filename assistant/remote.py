@@ -1,6 +1,7 @@
-"""PC 側のサーバー(Ollama と VOICEVOX)を呼ぶクライアント。標準ライブラリのみ。
+"""PC 側のサーバー(Ollama、VOICEVOX、音声認識)を呼ぶクライアント。標準ライブラリのみ。
 
-端末からは「質問のテキスト」を送り、「応答の文」と「合成済みの音声」を受け取る。
+端末からは「録音した 1 発話」と「質問のテキスト」を送り、「認識結果」「応答の文」
+「合成済みの音声」を受け取る。
 """
 
 import io
@@ -44,7 +45,10 @@ class Remote:
         self.enabled = bool(cfg.get("enabled"))
         self.llm_url = cfg["llm_url"].rstrip("/")
         self.tts_url = cfg["tts_url"].rstrip("/")
+        self.asr_url = (cfg.get("asr_url") or "").rstrip("/")
         self.timeout = cfg.get("timeout", 30)
+        self._asr_down_until = 0.0
+        self._asr_ok_until = 0.0
         self._down_until = 0.0
         self._warm = False      # LLM が読み込み済みで、すぐ答えられる状態か
         self._warming = False
@@ -79,6 +83,42 @@ class Remote:
     def mark_down(self):
         self._warm = False
         self._down_until = time.monotonic() + RETRY_AFTER
+
+    # --- 音声認識(faster-whisper) ------------------------------------
+
+    def asr_available(self):
+        """PC の音声認識が使えるか。しばらく使っていなければ、短い時間で確かめ直す。"""
+        now = time.monotonic()
+        if not (self.enabled and self.asr_url) or now < self._asr_down_until:
+            return False
+        if now >= self._asr_ok_until:
+            try:
+                urllib.request.urlopen(self.asr_url + "/health", timeout=1.5).read()
+            except (OSError, urllib.error.URLError):
+                self._asr_down_until = now + RETRY_AFTER
+                return False
+            self._asr_ok_until = now + 60.0
+        return True
+
+    def transcribe(self, pcm, rate=16000, language="ja"):
+        """16bit モノラルの PCM を PC で文字にする。失敗したら RemoteError。"""
+        body = io.BytesIO()
+        with wave.open(body, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(pcm)
+        req = urllib.request.Request(
+            f"{self.asr_url}/transcribe?language={urllib.parse.quote(language)}",
+            data=body.getvalue(), headers={"Content-Type": "audio/wav"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.cfg.get("asr_timeout", 10)) as resp:
+                text = json.loads(resp.read()).get("text", "").strip()
+            self._asr_ok_until = time.monotonic() + 60.0
+            return text
+        except (OSError, urllib.error.URLError, ValueError) as e:
+            self._asr_down_until = time.monotonic() + RETRY_AFTER
+            raise RemoteError(f"ASR: {e}") from e
 
     # --- LLM(Ollama) -------------------------------------------------
 

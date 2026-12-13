@@ -1,10 +1,15 @@
 """音声アシスタント用のユニットを組み立てる。
 
-  マイク → kws → vad → whisper →(Python)→ llm → melotts → スピーカー
+  マイク → kws →(Python が録音)→ whisper →(Python)→ llm → melotts → スピーカー
 
+録音は Python(listener.py)が行い、PC の認識サーバーか、端末の whisper に渡す。
+端末の外から動かすときなど録音できない環境では、従来どおり kws → vad → whisper を
+StackFlow の中で繋ぐ(capture=False)。
 whisper の結果は Python が受け取り、LLM に渡すか自前で答えるかを決める。
 LLM の出力は melotts に直結しているので、そのまま読み上げられる。
 """
+
+import base64
 
 # モデル名 → 足りないときに案内する apt パッケージ名
 PACKAGE_HINTS = {
@@ -30,10 +35,11 @@ def missing_models(client, cfg, voice=True):
 
 
 class Pipeline:
-    def __init__(self, client, cfg, voice=True):
+    def __init__(self, client, cfg, voice=True, capture=False):
         self.client = client
         self.cfg = cfg
         self.voice = voice
+        self.capture = capture  # True なら録音は Python 側。whisper には音声を直接渡す
         self.kws = self.vad = self.whisper = self.llm = self.tts = None
         self._created = []
 
@@ -56,17 +62,21 @@ class Pipeline:
                 "enoutput": True,
                 "kws": cfg["wake_word"],
             })
-            self.vad = self._setup("vad", {
-                "model": cfg["vad_model"],
-                "response_format": "vad.bool",
-                "input": ["sys.pcm", self.kws],
-                "enoutput": False,
-            })
+            if self.capture:
+                whisper_input = ["whisper.base64"]
+            else:
+                self.vad = self._setup("vad", {
+                    "model": cfg["vad_model"],
+                    "response_format": "vad.bool",
+                    "input": ["sys.pcm", self.kws],
+                    "enoutput": False,
+                })
+                whisper_input = ["sys.pcm", self.kws, self.vad]
             log("音声認識(whisper)を読み込み中…")
             self.whisper = self._setup("whisper", {
                 "model": cfg["asr_model"],
                 "response_format": "asr.utf-8",
-                "input": ["sys.pcm", self.kws, self.vad],
+                "input": whisper_input,
                 "language": cfg["language"],
                 "enoutput": True,
             })
@@ -95,6 +105,11 @@ class Pipeline:
     def ask(self, text):
         """LLM に質問を送る。応答はイベントとして流れてくる。"""
         return self.client.send(self.llm, "inference", "llm.utf-8", text)
+
+    def transcribe(self, pcm):
+        """録音(16kHz・16bit・モノラル)を端末の whisper に渡す。結果はイベントで届く。"""
+        return self.client.send(
+            self.whisper, "inference", "whisper.base64", base64.b64encode(pcm).decode("ascii"))
 
     def say(self, text):
         """LLM を通さずに直接しゃべらせる。"""

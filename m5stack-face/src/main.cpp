@@ -1,10 +1,16 @@
 // Module LLM に重ねた M5Stack 本体(Basic / Gray、Core2)に顔を表示する。
 //
 // Module LLM 上のアシスタントが、UART で 1 行の JSON を送ってくる:
-//   {"face":{"state":"speaking","emotion":"happy"}}
+//   {"face":{"state":"speaking","emotion":"happy","to":"kws.1000"}}
 // state  : idle / listening / thinking / speaking
 // emotion: normal / happy / angry / sad / whisper
+// to     : ボタンが押されたときに送り返す宛先
 // それ以外の JSON(StackFlow 自身のメッセージ)は無視する。
+//
+// ボタン: A = 聞き取りを始める(聞き取り中なら、そこで確定) / C = 中止
+// 押すと、次の JSON を UART で送る。アシスタントがこれを拾う:
+//   {"request_id":"button","work_id":"kws.1000","action":"inference",
+//    "object":"button.press","data":"A"}
 
 #include <M5Unified.h>
 #include <Avatar.h>
@@ -16,6 +22,7 @@ static Avatar avatar;
 static String state = "idle";
 static String emotion = "normal";
 static uint32_t lastChange = 0;
+static String target;  // ボタンの宛先。アシスタントから届くまでは空
 
 // 受信中の JSON(波かっこの対応で 1 個を切り出す)
 static String buffer;
@@ -58,9 +65,24 @@ static void handle(const String &json) {
   String s = field(json, "state");
   if (s.length() == 0) return;
   String e = field(json, "emotion");
+  if (e.length() == 0) e = "normal";
+  String to = field(json, "to");
+  // 同じ状態が定期的に送り直されてくるので、変わったときだけ描き直す
+  bool changed = (s != state) || (e != emotion) || (to.length() && to != target);
+  if (to.length()) target = to;
   state = s;
-  emotion = e.length() ? e : "normal";
-  apply();
+  emotion = e;
+  if (changed) apply();
+}
+
+static void sendButton(const char *name) {
+  if (target.length() == 0) {  // アシスタントがまだ起動していない
+    avatar.setSpeechText("じゅんびちゅう");
+    lastChange = millis();
+    return;
+  }
+  Serial2.printf("{\"request_id\":\"button\",\"work_id\":\"%s\",\"action\":\"inference\","
+                 "\"object\":\"button.press\",\"data\":\"%s\"}\n", target.c_str(), name);
 }
 
 static void readUart() {
@@ -104,6 +126,9 @@ void setup() {
 }
 
 void loop() {
+  M5.update();
+  if (M5.BtnA.wasPressed()) sendButton("A");
+  if (M5.BtnC.wasPressed()) sendButton("C");
   readUart();
 
   uint32_t now = millis();
