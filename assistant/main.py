@@ -23,6 +23,7 @@ from .face import Face, lip_levels
 from .listener import Listener
 from .pipeline import PACKAGE_HINTS, Pipeline, missing_models
 from .player import Player
+from .relay import Relay
 from .remote import Remote, RemoteError
 from .stackflow import StackFlow, StackFlowError
 
@@ -190,7 +191,8 @@ class Assistant:
             try:
                 started = time.monotonic()
                 text = self.remote.transcribe(pcm, language=self.cfg.get("language", "ja"))
-                print(f"(PC で認識: {len(pcm) / 32000:.1f}秒の音声 → {time.monotonic() - started:.1f}秒)")
+                via = "、中継" if self.remote.http.via_relay else ""
+                print(f"(PC で認識: {len(pcm) / 32000:.1f}秒の音声 → {time.monotonic() - started:.1f}秒{via})")
                 return text
             except RemoteError as e:
                 print(f"(PC で認識できないので端末で認識します: {e})", file=sys.stderr)
@@ -399,7 +401,10 @@ def main(argv=None):
     pipeline = Pipeline(client, cfg, voice=voice, capture=listener is not None)
     remote = player = None
     if cfg.get("remote", {}).get("enabled") and not args.local_only:
-        remote = Remote(cfg["remote"])
+        relay = Relay.create(cfg.get("relay", {})) if voice else None
+        if relay:
+            print("中継: 有効(有線で届かないときは、重ねた M5Stack の Wi-Fi を使います)")
+        remote = Remote(cfg["remote"], relay)
         player = Player.create()
         if remote.reachable():
             remote.available()  # LLM の準備を裏で始める
@@ -429,6 +434,8 @@ def main(argv=None):
         pipeline.build()
         if listener:
             listener.start()
+        if remote and remote.http.relay:
+            remote.http.relay.start(pipeline.kws)
         if face:
             face.target = pipeline.kws  # ボタンの宛先を本体に知らせる
         assistant.show("idle")

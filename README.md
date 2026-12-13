@@ -33,7 +33,7 @@ PC が落ちていても、端末内のモデルで応答は続きます。
 ## 必要なもの
 
 - M5Stack Module LLM と、付属のデバッグ基板または LLM Mate
-- LAN とルーター(初回のセットアップでインターネット接続が必要)
+- LAN とルーター(セットアップ後は、M5Stack Basic を重ねれば無線でも使えます)(初回のセットアップでインターネット接続が必要)
 - (任意)NVIDIA の GPU を積んだ PC。Windows + WSL2、または Linux
 
 ## セットアップ
@@ -41,7 +41,8 @@ PC が落ちていても、端末内のモデルで応答は続きます。
 1. [端末のセットアップ](docs/device-setup.md): StackFlow の更新、日本語モデルの導入、自動起動。ここまでで端末単体のアシスタントが動きます。
 2. [PC 側サーバーのセットアップ](docs/server-setup.md): Docker で Ollama、VOICEVOX、音声認識を起動し、端末から繋ぎます。
 3. [表情を付ける](docs/face-setup.md)(任意): 答えの内容で声のスタイルを変え、重ねた M5Stack Basic の画面に顔を出します。ボタンで聞き取りを始められます。
-4. うまくいかないときは [困ったとき](docs/troubleshooting.md)。
+4. [無線で使う](docs/wifi-setup.md)(任意): 重ねた M5Stack Basic の Wi-Fi を中継にして、LAN ケーブルなしで PC と通信します。
+5. うまくいかないときは [困ったとき](docs/troubleshooting.md)。
 
 ## 実機なしで試す
 
@@ -61,6 +62,8 @@ python -m assistant.main --text
 | `assistant/pipeline.py` | 端末内ユニット(kws / whisper / llm / melotts)の組み立て |
 | `assistant/listener.py` | マイクの音から 1 発話を切り出す。本体のボタンも受け取る |
 | `assistant/remote.py` | PC の音声認識、Ollama、VOICEVOX を呼ぶクライアント |
+| `assistant/net.py` | PC への HTTP 通信。有線で届かなければ中継を使う |
+| `assistant/relay.py` | 重ねた M5Stack の Wi-Fi を借りて TCP 通信する(中継) |
 | `assistant/player.py` | 端末のスピーカーで PCM を再生 |
 | `assistant/emotion.py` | 応答の感情タグ(声のスタイルと顔の表情を選ぶ) |
 | `assistant/face.py` | 重ねた M5Stack へ状態、感情、聞き取った言葉、口の動きを送る |
@@ -83,6 +86,7 @@ python -m assistant.main --text
 | M5Stack Basic での顔の表示 | 書き込みまで確認。重ねての表示は**未確認** |
 | PC での音声認識(large-v3-turbo) | 合成音声で確認。端末のマイクで話しての確認は**未確認** |
 | ボタンでの聞き取り開始 | 端末側は模擬の合図で確認。本体のボタンを押しての確認は**未確認** |
+| M5Stack Basic の Wi-Fi を中継にした無線での通信 | 実機で確認(テスト音声で認識・LLM・音声合成。声での会話は**未確認**) |
 | 応答の途中で、声による割り込み | **できない**(下の制約を参照) |
 
 ## 制約

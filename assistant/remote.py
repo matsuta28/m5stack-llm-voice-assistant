@@ -14,6 +14,7 @@ import urllib.request
 import wave
 
 from . import emotion
+from .net import Http
 
 SENTENCE_END = "\u3002\uff01\uff1f!?\n"  # 。！？!? と改行
 RETRY_AFTER = 30.0  # 繋がらなかったら、この秒数は試さずに端末内モデルを使う
@@ -40,8 +41,9 @@ def split_sentences(chunks):
 
 
 class Remote:
-    def __init__(self, cfg):
+    def __init__(self, cfg, relay=None):
         self.cfg = cfg
+        self.http = Http(relay)  # 有線で届かなければ、本体の Wi-Fi(中継)を使う
         self.enabled = bool(cfg.get("enabled"))
         self.llm_url = cfg["llm_url"].rstrip("/")
         self.tts_url = cfg["tts_url"].rstrip("/")
@@ -53,6 +55,16 @@ class Remote:
         self._warm = False      # LLM が読み込み済みで、すぐ答えられる状態か
         self._warming = False
 
+    def _open(self, req, timeout=30):
+        """urllib の Request か URL を受け取り、応答を返す(urlopen の代わり)。"""
+        if isinstance(req, str):
+            req = urllib.request.Request(req)
+        relay = self.http.relay
+        if relay is not None and relay.ready():
+            timeout = max(timeout, 4.0)  # 中継は往復に時間がかかる
+        return self.http.request(req.get_method(), req.full_url, data=req.data,
+                                 headers=dict(req.header_items()), timeout=timeout)
+
     # --- 疎通 ---------------------------------------------------------
 
     def reachable(self):
@@ -61,7 +73,7 @@ class Remote:
             return False
         try:
             for url in (self.llm_url + "/api/version", self.tts_url + "/version"):
-                urllib.request.urlopen(url, timeout=1.5).read()
+                self._open(url, timeout=1.5).read()
             return True
         except (OSError, urllib.error.URLError):
             self.mark_down()
@@ -93,7 +105,7 @@ class Remote:
             return False
         if now >= self._asr_ok_until:
             try:
-                urllib.request.urlopen(self.asr_url + "/health", timeout=1.5).read()
+                self._open(self.asr_url + "/health", timeout=1.5).read()
             except (OSError, urllib.error.URLError):
                 self._asr_down_until = now + RETRY_AFTER
                 return False
@@ -112,7 +124,7 @@ class Remote:
             f"{self.asr_url}/transcribe?language={urllib.parse.quote(language)}",
             data=body.getvalue(), headers={"Content-Type": "audio/wav"})
         try:
-            with urllib.request.urlopen(req, timeout=self.cfg.get("asr_timeout", 10)) as resp:
+            with self._open(req, timeout=self.cfg.get("asr_timeout", 10)) as resp:
                 text = json.loads(resp.read()).get("text", "").strip()
             self._asr_ok_until = time.monotonic() + 60.0
             return text
@@ -137,7 +149,7 @@ class Remote:
             headers={"Content-Type": "application/json"})
         try:
             started = time.monotonic()
-            urllib.request.urlopen(req, timeout=300).read()
+            self._open(req, timeout=300).read()
             self._warm = True
             print(f"(PC の LLM の準備ができました: {time.monotonic() - started:.0f}秒)", flush=True)
         except (OSError, urllib.error.URLError):
@@ -166,7 +178,7 @@ class Remote:
             self.llm_url + "/api/chat", data=body,
             headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req, timeout=self.timeout) as resp:
                 for line in resp:
                     if not line.strip():
                         continue
@@ -195,7 +207,7 @@ class Remote:
         query = urllib.parse.urlencode({"text": text, "speaker": speaker})
         try:
             req = urllib.request.Request(f"{self.tts_url}/audio_query?{query}", method="POST")
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req, timeout=self.timeout) as resp:
                 audio_query = json.loads(resp.read())
             audio_query["outputSamplingRate"] = rate
             audio_query["outputStereo"] = False
@@ -205,7 +217,7 @@ class Remote:
                 f"{self.tts_url}/synthesis?speaker={speaker}",
                 data=json.dumps(audio_query).encode("utf-8"),
                 headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open(req, timeout=self.timeout) as resp:
                 wav = resp.read()
             with wave.open(io.BytesIO(wav)) as w:
                 return w.readframes(w.getnframes())

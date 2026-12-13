@@ -10,6 +10,9 @@
 //   {"lips":{"levels":"0258974210"}}     0 = 閉じる 〜 9 = 大きく開く
 // それ以外の JSON(StackFlow 自身のメッセージ)は無視する。
 //
+// wifi_config.h があれば、Wi-Fi の中継も行う(relay.h)。Module LLM が有線 LAN なしで
+// PC と通信できるよう、この本体が TCP 接続を代わりに張る。
+//
 // ボタン: A = 聞き取りを始める(聞き取り中なら、そこで確定) / C = 中止
 // 押すと、次の JSON を UART で送る。アシスタントがこれを拾う:
 //   {"request_id":"button","work_id":"kws.1000","action":"inference",
@@ -17,6 +20,8 @@
 
 #include <M5Unified.h>
 #include <Avatar.h>
+
+#include "relay.h"
 
 using namespace m5avatar;
 
@@ -88,6 +93,16 @@ static String field(const String &json, const char *key) {
   return json.substring(open + 1, close);
 }
 
+// "key":123 の数値を取り出す。無ければ 0。
+static long number(const String &json, const char *key) {
+  String pattern = String("\"") + key + "\"";
+  int at = json.indexOf(pattern);
+  if (at < 0) return 0;
+  at = json.indexOf(':', at);
+  if (at < 0) return 0;
+  return json.substring(at + 1).toInt();
+}
+
 static void apply() {
   lastChange = millis();
   if (state != "speaking") {
@@ -117,7 +132,16 @@ static void apply() {
 }
 
 static void handle(const String &json) {
+  if (json.indexOf("\"relay\"") >= 0) {
+    relay::lastHeard = millis();
+    String to = field(json, "to");
+    if (to.length()) target = to;
+    relay::onJson(target, field(json, "op"), number(json, "id"), number(json, "len"),
+                  number(json, "baud"), field(json, "host"), number(json, "port"));
+    return;
+  }
   if (json.indexOf("\"lips\"") >= 0) {
+    relay::lastHeard = millis();
     String levels = field(json, "levels");
     lipCount = min((int)levels.length(), (int)sizeof(lips) - 1);
     memcpy(lips, levels.c_str(), lipCount);
@@ -126,6 +150,7 @@ static void handle(const String &json) {
     return;
   }
   if (json.indexOf("\"face\"") < 0) return;
+  relay::lastHeard = millis();
   String s = field(json, "state");
   if (s.length() == 0) return;
   String e = field(json, "emotion");
@@ -156,7 +181,13 @@ static void sendButton(const char *name) {
 }
 
 static void readUart() {
-  while (Serial2.available()) {
+  while (true) {
+    // 中継の生データを受信中なら、JSON としては読まずに Wi-Fi へ流す
+    if (relay::pumpRaw(target)) {
+      if (!Serial2.available()) return;
+      continue;
+    }
+    if (!Serial2.available()) return;
     char c = (char)Serial2.read();
     if (c == '{') {
       if (depth == 0) buffer = "";
@@ -188,7 +219,9 @@ void setup() {
     case m5::board_t::board_M5StackCoreS3: rx = 18; tx = 17; break;
     default: break;
   }
-  Serial2.begin(115200, SERIAL_8N1, rx, tx);
+  Serial2.setRxBufferSize(32768);  // 中継で速度を上げたときに取りこぼさないよう、大きめに取る
+  Serial2.begin(relay::BASE_BAUD, SERIAL_8N1, rx, tx);
+  relay::begin();
 
   avatar.setSpeechFont(&fonts::efontJA_16);
   avatar.init();
@@ -200,6 +233,11 @@ void loop() {
   if (M5.BtnA.wasPressed()) sendButton("A");
   if (M5.BtnC.wasPressed()) sendButton("C");
   readUart();
+  relay::poll(target);
+  if (relay::watchLink()) {  // UART の速度を標準に戻した。読みかけは捨てる
+    buffer = "";
+    depth = 0;
+  }
 
   uint32_t now = millis();
   if (heardChars > BALLOON_CHARS && (state == "thinking" || state == "speaking") && now >= nextScroll) {
@@ -231,5 +269,5 @@ void loop() {
   } else if (state == "idle" && now - lastChange > 5UL * 60UL * 1000UL) {
     avatar.setExpression(Expression::Sleepy);  // 5 分話しかけられないと眠そうにする
   }
-  delay(10);
+  delay(relay::busy() ? 1 : 10);
 }

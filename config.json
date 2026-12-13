@@ -45,6 +45,10 @@
     "wait": 6,
     "max": 15
   },
+  "relay": {
+    "enabled": false,
+    "baud": 2000000
+  },
   "face": {
     "enabled": false,
     "lip_delay": 0.1
