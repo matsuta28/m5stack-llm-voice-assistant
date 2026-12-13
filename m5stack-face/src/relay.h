@@ -11,6 +11,7 @@
 #include "wifi_config.h"
 #include <WiFi.h>
 #include <driver/adc.h>
+#include <lwip/sockets.h>
 #include "mbedtls/base64.h"
 #define RELAY_ENABLED 1
 #else
@@ -31,7 +32,6 @@ struct Slot {
   WiFiClient client;
   uint32_t written = 0;  // Wi-Fi へ書き終えた累計
   uint32_t acked = 0;    // そのうち Module LLM へ報告済みの分
-  uint32_t quietAt = 0;  // 切断らしい状態になった時刻(0 なら、そうではない)
 };
 static Slot slots[SLOTS];
 
@@ -61,12 +61,28 @@ static Slot *find(int id) {
   return nullptr;
 }
 
+// 相手が送り終えて接続を閉じたか。WiFiClient::connected() は、続きのデータが届く前でも
+// false を返すことがあって当てにならないので、ソケットを直接のぞいて確かめる。
+// 読み残しがある間は false(呼ぶ前に available() が 0 であることを確かめておく)
+static bool ended(WiFiClient &client) {
+  int fd = client.fd();
+  if (fd < 0) return true;
+  uint8_t b;
+  int n = recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+  if (n > 0) return false;                 // まだデータがある
+  if (n == 0) return true;                 // 相手が閉じた
+  return !(errno == EWOULDBLOCK || errno == EAGAIN);  // まだ開いている / エラーで切れた
+}
+
 static void ack(const String &to, Slot &s) {
   if (s.written != s.acked) {
     s.acked = s.written;
     sendText(to, "relay.ack", s.id, String(s.written));
   }
 }
+
+static bool wifiConfigured() { return true; }
+static bool wifiUp() { return WiFi.status() == WL_CONNECTED; }
 
 static void begin() {
   // Basic は、Wi-Fi を使うとボタン A が勝手に押されたことになる不具合がある。
@@ -95,7 +111,6 @@ static void onJson(const String &to, const String &op, long id, long len, long n
         s->client.setNoDelay(true);
         s->id = id;
         s->written = s->acked = 0;
-        s->quietAt = 0;
       }
     }
     sendText(to, "relay.open", id, ok ? "ok" : "fail");
@@ -123,7 +138,7 @@ static bool pumpRaw(const String &to) {
     rawAt = millis();
     if (rawSlot >= 0) {
       Slot &s = slots[rawSlot];
-      if (s.client.connected()) s.client.write(chunk, n);
+      s.client.write(chunk, n);
       s.written += n;   // 書けなくても進める(送り手を止めないため。切断は別に知らせる)
       if (rawLeft == 0 || s.written - s.acked >= 4096) ack(to, s);
     }
@@ -154,31 +169,20 @@ static void poll(const String &to) {
       send(to, "relay.data", s.id, (const char *)encoded, out);
       got = true;
     } while (millis() < until);
-    if (got) {
-      s.quietAt = 0;
-    } else if (!s.client.connected()) {
-      // connected() は、続きのデータが届く前でも false を返すことがある。
-      // すぐには閉じず、しばらく何も届かないのを確かめてから閉じる
-      uint32_t now = millis();
-      if (s.quietAt == 0) {
-        s.quietAt = now ? now : 1;
-      } else if (now - s.quietAt > 500) {
-        sendText(to, "relay.close", s.id, "");
-        s.client.stop();
-        s.id = -1;
-      }
-    } else {
-      s.quietAt = 0;
+    if (!got && ended(s.client)) {
+      sendText(to, "relay.close", s.id, "");
+      s.client.stop();
+      s.id = -1;
     }
   }
   uint32_t now = millis();
   if (now >= nextStatus) {
     nextStatus = now + 3000;
     bool up = WiFi.status() == WL_CONNECTED;
-    char text[96];
-    snprintf(text, sizeof(text), "wifi=%d ip=%s rssi=%d heap=%u baud=%u", up ? 1 : 0,
+    char text[128];
+    snprintf(text, sizeof(text), "wifi=%d ip=%s rssi=%d heap=%u low=%u baud=%u", up ? 1 : 0,
              up ? WiFi.localIP().toString().c_str() : "-", up ? WiFi.RSSI() : 0,
-             (unsigned)ESP.getFreeHeap(), (unsigned)baud);
+             (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), (unsigned)baud);
     send(to, "relay.status", 0, text, strlen(text));
   }
 }
@@ -211,6 +215,8 @@ static bool busy() {
 
 #else  // 中継なし
 
+static bool wifiConfigured() { return false; }
+static bool wifiUp() { return false; }
 static void begin() {}
 static void onJson(const String &, const String &, long, long, long, const String &, long) {}
 static bool pumpRaw(const String &) { return false; }

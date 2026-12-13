@@ -1,10 +1,11 @@
 // Module LLM に重ねた M5Stack 本体(Basic / Gray、Core2)に顔を表示する。
 //
 // Module LLM 上のアシスタントが、UART で 1 行の JSON を送ってくる:
-//   {"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","to":"kws.1000"}}
+//   {"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","pc":"1","to":"kws.1000"}}
 // state  : idle / listening / thinking / speaking
 // emotion: normal / happy / angry / sad / whisper
 // text   : 聞き取った言葉。考え中と話し中のあいだ、吹き出しに出す
+// pc     : "1" なら PC の LLM と VOICEVOX の声で答えられる状態。頭に枝豆の飾りを付ける
 // to     : ボタンが押されたときに送り返す宛先
 // 話し中は、口の動きも届く。受け取った瞬間から 80 ミリ秒ごとに 1 つずつ再生する:
 //   {"lips":{"levels":"0258974210"}}     0 = 閉じる 〜 9 = 大きく開く
@@ -26,6 +27,66 @@
 using namespace m5avatar;
 
 static Avatar avatar;
+
+// PC で答えられる状態か(頭の飾りを出す)。顔を描くタスクからも読む
+static volatile bool pcReady = false;
+
+// 頭の飾りと Wi-Fi の印。顔の部品(口)に重ねて描くことで、顔と同じ画面更新に乗せる
+class Charm final : public Drawable {
+ public:
+  explicit Charm(Drawable *mouth) : mouth(mouth) {}
+
+  void draw(M5Canvas *canvas, BoundingRect rect, DrawContext *ctx) override {
+    mouth->draw(canvas, rect, ctx);
+    bool color = ctx->getColorDepth() != 1;
+    int dy = (int)(min(1.0f, ctx->getBreath()) * 3);  // 顔の呼吸の上下に合わせる
+    if (pcReady) {
+      pod(canvas, 58, 14 + dy, 24, 60 + dy, color);    // 左
+      pod(canvas, 262, 14 + dy, 296, 60 + dy, color);  // 右
+    }
+    wifiMark(canvas, 160, 26, color);
+  }
+
+ private:
+  Drawable *mouth;
+
+  // 枝豆のさや。(x0,y0) から (x1,y1) へ、豆 3 粒ぶんのふくらみを並べる
+  static void pod(M5Canvas *canvas, int x0, int y0, int x1, int y1, bool color) {
+    uint16_t edge = color ? canvas->color565(60, 130, 40) : 1;
+    uint16_t body = color ? canvas->color565(150, 215, 90) : 1;
+    uint16_t shine = color ? canvas->color565(215, 245, 170) : 0;
+    for (int pass = 0; pass < 2; pass++) {
+      for (int i = 0; i < 3; i++) {
+        int x = x0 + (x1 - x0) * i / 2;
+        int y = y0 + (y1 - y0) * i / 2;
+        int r = (i == 1) ? 15 : 13;
+        if (pass == 0) canvas->fillCircle(x, y, r + 2, edge);
+        else canvas->fillCircle(x, y, r, body);
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      int x = x0 + (x1 - x0) * i / 2;
+      int y = y0 + (y1 - y0) * i / 2;
+      canvas->fillCircle(x - 4, y - 4, 3, shine);
+    }
+  }
+
+  // Wi-Fi の印。繋がっていれば扇形、設定はあるが繋がっていなければ×を重ねる
+  static void wifiMark(M5Canvas *canvas, int x, int y, bool color) {
+    if (!relay::wifiConfigured()) return;
+    bool up = relay::wifiUp();
+    uint16_t on = color ? (up ? canvas->color565(255, 255, 255) : canvas->color565(110, 110, 110)) : 1;
+    for (int r = 6; r <= 18; r += 6) canvas->drawArc(x, y, r, r - 2, 225, 315, on);
+    canvas->fillCircle(x, y, 2, on);
+    if (!up) {
+      uint16_t off = color ? canvas->color565(255, 70, 70) : 1;
+      for (int t = -1; t <= 1; t++) {
+        canvas->drawLine(x - 12 + t, y - 20, x + 12 + t, y + 2, off);
+        canvas->drawLine(x + 12 + t, y - 20, x - 12 + t, y + 2, off);
+      }
+    }
+  }
+};
 
 static String state = "idle";
 static String emotion = "normal";
@@ -157,6 +218,7 @@ static void handle(const String &json) {
   if (e.length() == 0) e = "normal";
   String to = field(json, "to");
   // 同じ状態が定期的に送り直されてくるので、変わったときだけ描き直す
+  pcReady = field(json, "pc") == "1";
   String text = field(json, "text");
   bool sameFace = (s == state) && (e == emotion);
   bool changed = !sameFace || (text != heard) || (to.length() && to != target);
@@ -224,7 +286,9 @@ void setup() {
   relay::begin();
 
   avatar.setSpeechFont(&fonts::efontJA_16);
-  avatar.init();
+  Face *face = avatar.getFace();
+  face->setMouth(new Charm(face->getMouth()));
+  avatar.init(8);  // 飾りに色を付けるので、1bit(白黒)ではなく 8bit で描く
   apply();
 }
 
@@ -269,5 +333,12 @@ void loop() {
   } else if (state == "idle" && now - lastChange > 5UL * 60UL * 1000UL) {
     avatar.setExpression(Expression::Sleepy);  // 5 分話しかけられないと眠そうにする
   }
-  delay(relay::busy() ? 1 : 10);
+  // 中継でデータを運んでいる間は、顔の描画より通信を優先する(描画は合間に進む)
+  static bool hurry = false;
+  bool busy = relay::busy();
+  if (busy != hurry) {
+    hurry = busy;
+    vTaskPrioritySet(NULL, busy ? 2 : 1);
+  }
+  delay(busy ? 1 : 10);
 }

@@ -103,6 +103,21 @@ class Remote:
         if self._warming:
             print("(PC サーバーに繋がりました。LLM を準備中です)", flush=True)
 
+    def ready(self):
+        """いま PC の LLM と声で答えられる見込みか(通信はしない)。"""
+        return self.enabled and self._warm and time.monotonic() >= self._down_until
+
+    def watch(self, every=20.0):
+        """裏で定期的に PC の様子を見る。落ちたら気づき、戻ったら準備をやり直す。"""
+        def loop():
+            while True:
+                time.sleep(every)
+                try:
+                    self.available()
+                except Exception:
+                    pass
+        threading.Thread(target=loop, daemon=True).start()
+
     def mark_down(self):
         self._warm = False
         self._down_until = time.monotonic() + RETRY_AFTER

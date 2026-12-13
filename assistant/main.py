@@ -105,6 +105,7 @@ class Assistant:
         """定期的に呼ぶ。話し終わったら、また聞き逃したら、顔を待機に戻す。"""
         if not self.face:
             return
+        self.face.set_pc(bool(self.remote and self.player and self.remote.ready()))
         self.face.keepalive()
         if self.face.state in (None, "idle"):
             return
@@ -438,6 +439,8 @@ def main(argv=None):
             listener.start()
         if remote and remote.http.relay:
             remote.http.relay.start(pipeline.kws)
+        if remote and voice:
+            remote.watch()
         if face:
             face.target = pipeline.kws  # ボタンの宛先を本体に知らせる
         assistant.show("idle")

@@ -3,11 +3,12 @@
 StackFlow の sys ユニットは、ipc:///tmp/llm/5556.sock に届いたメッセージを
 そのまま UART(M5Stack 本体側)へ書き出す。そこへ 1 行の JSON を送る:
 
-  {"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","to":"kws.1000"}}
+  {"face":{"state":"speaking","emotion":"happy","text":"今日の天気は","pc":"1","to":"kws.1000"}}
 
 state  : idle(待機) / listening(聞き取り中) / thinking(考え中) / speaking(話し中)
 emotion: 設定 remote.emotions のタグ名(normal, happy, ...)
 text   : 聞き取った言葉(吹き出しに出す)。考え中と話し中のあいだだけ付く
+pc     : PC の LLM と声(VOICEVOX)で答えられる状態なら "1"。本体は頭に飾りを付ける
 to     : 本体のボタンが押されたとき、本体が送り返す宛先(listener.py を参照)
 
 話し中は、再生する音声の大きさも送る。本体はこれに合わせて口を動かす:
@@ -64,6 +65,7 @@ class Face:
         self.emotion = "normal"
         self.text = ""       # 聞き取った言葉
         self.target = None   # ボタンの宛先(kws の work_id)
+        self.pc = False      # PC の LLM と声で答えられる状態か
         self._sent_at = 0.0
 
     @classmethod
@@ -105,6 +107,14 @@ class Face:
             except self._zmq.ZMQError:
                 pass
 
+    def set_pc(self, ready):
+        """PC で答えられる状態かを知らせる。変わったら、すぐ送り直す。"""
+        with self._lock:
+            if bool(ready) != self.pc:
+                self.pc = bool(ready)
+                if self.state:
+                    self._send()
+
     def keepalive(self, every=5.0):
         """本体があとから起動しても追いつけるよう、いまの状態を定期的に送り直す。"""
         with self._lock:
@@ -112,7 +122,7 @@ class Face:
                 self._send()
 
     def _send(self):
-        face = {"state": self.state, "emotion": self.emotion}
+        face = {"state": self.state, "emotion": self.emotion, "pc": "1" if self.pc else "0"}
         if self.text:
             face["text"] = self.text
         if self.target:
