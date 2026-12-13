@@ -5,7 +5,7 @@
 // state  : idle / listening / thinking / speaking
 // emotion: normal / happy / angry / sad / whisper
 // text   : 聞き取った言葉。考え中と話し中のあいだ、吹き出しに出す
-// pc     : "1" なら PC の LLM と VOICEVOX の声で答えられる状態。頭に枝豆の飾りを付ける
+// pc     : "1" なら PC の LLM と VOICEVOX の声で答えられる状態。枝豆などの飾りを付ける
 // to     : ボタンが押されたときに送り返す宛先
 // 話し中は、口の動きも届く。受け取った瞬間から 80 ミリ秒ごとに 1 つずつ再生する:
 //   {"lips":{"levels":"0258974210"}}     0 = 閉じる 〜 9 = 大きく開く
@@ -22,6 +22,7 @@
 #include <M5Unified.h>
 #include <Avatar.h>
 
+#include "art.h"
 #include "relay.h"
 
 using namespace m5avatar;
@@ -31,7 +32,8 @@ static Avatar avatar;
 // PC で答えられる状態か(頭の飾りを出す)。顔を描くタスクからも読む
 static volatile bool pcReady = false;
 
-// 頭の飾りと Wi-Fi の印。顔の部品(口)に重ねて描くことで、顔と同じ画面更新に乗せる
+// ずんだもん風の飾り(ドット絵)と Wi-Fi の印。顔の部品(口)に重ねて描くことで、
+// 顔と同じ画面更新に乗せる。絵のデータは art.h(tools/face_art.py で作る)
 class Charm final : public Drawable {
  public:
   explicit Charm(Drawable *mouth) : mouth(mouth) {}
@@ -41,85 +43,64 @@ class Charm final : public Drawable {
     bool color = ctx->getColorDepth() != 1;
     int dy = (int)(min(1.0f, ctx->getBreath()) * 3);  // 顔の呼吸の上下に合わせる
     if (pcReady) {
-      // さやは毎回描くと重いので、最初に 1 度だけ小さな絵にしておき、それを貼る
-      for (int i = 0; i < 2; i++) {
-        if (!cache[i]) {
-          cache[i] = new M5Canvas();
-          cache[i]->setColorDepth(8);
-          if (cache[i]->createSprite(POD_W, POD_H)) {
-            cache[i]->fillSprite(0);
-            pod(cache[i], i == 1, 0, true);
-          }
-        }
-        if (cache[i]->getBuffer()) {
-          cache[i]->pushSprite(canvas, i == 0 ? POD_X : 320 - POD_X - POD_W, dy, 0);
+      // PC の LLM と VOICEVOX の声で答えられる間だけ出す
+      art(canvas, ART_POD, ART_POD_ROWS, 3, 2, false, false, dy, color);
+      art(canvas, ART_POD, ART_POD_ROWS, 59, 2, true, false, dy, color);
+      art(canvas, ART_SPROUT, ART_SPROUT_ROWS, 34, 3, false, false, dy, color);
+      art(canvas, ART_CHEEK, ART_CHEEK_ROWS, 14, 28, false, false, dy, color);
+      art(canvas, ART_CHEEK, ART_CHEEK_ROWS, 59, 28, false, false, dy, color);
+      art(canvas, ART_CORNER, ART_CORNER_ROWS, 1, 1, false, false, 0, color);
+      art(canvas, ART_CORNER, ART_CORNER_ROWS, 73, 1, true, false, 0, color);
+      art(canvas, ART_CORNER, ART_CORNER_ROWS, 1, 53, false, true, 0, color);
+      art(canvas, ART_CORNER, ART_CORNER_ROWS, 73, 53, true, true, 0, color);
+    }
+    if (relay::wifiConfigured()) {
+      // 繋がっていれば白、繋がっていなければ灰色にして赤い×を重ねる
+      bool up = relay::wifiUp();
+      art(canvas, ART_WIFI, ART_WIFI_ROWS, 4, 50, false, false, 0, color, up ? 0 : 'x');
+      if (!up) {
+        uint16_t red = color ? canvas->color565(255, 70, 70) : 1;
+        for (int i = 0; i < 5; i++) {
+          canvas->fillRect((5 + i) * CELL, (50 + i) * CELL, CELL, CELL, red);
+          canvas->fillRect((9 - i) * CELL, (50 + i) * CELL, CELL, CELL, red);
         }
       }
     }
-    wifiMark(canvas, 160, 26, color);
   }
 
  private:
   Drawable *mouth;
-  M5Canvas *cache[2] = {nullptr, nullptr};  // 左右のさやの絵
-  static const int POD_X = 24, POD_W = 116, POD_H = 60;  // さやの絵を貼る位置と大きさ
+  static const int CELL = 4;  // ドット 1 個の大きさ(画面の点)
 
-  // 枝豆のさや。頭の中央寄りの根元から外へ伸び、先が細くなって上へ跳ねる。
-  // 曲線に沿って円を並べて胴を作り、上側に豆 3 粒ぶんのふくらみを足す
-  static void pod(M5Canvas *canvas, bool mirror, int dy, bool color) {
-    static const int STEPS = 16;
-    static const uint8_t RADIUS[STEPS + 1] = {6, 8, 10, 11, 12, 12, 12, 12, 11, 10, 9, 8, 6, 5, 4, 3, 2};
-    static const float BEAN_AT[3] = {0.16f, 0.38f, 0.58f};
-    static const uint8_t BEAN_R[3] = {9, 10, 9};
-    uint16_t edge = color ? canvas->color565(40, 110, 40) : 1;
-    uint16_t body = color ? canvas->color565(140, 220, 80) : 1;
-    uint16_t shine = color ? canvas->color565(205, 245, 150) : 0;
-    int side = mirror ? 1 : -1;
-    for (int pass = 0; pass < 2; pass++) {
-      int extra = pass == 0 ? 2 : 0;
-      uint16_t c = pass == 0 ? edge : body;
-      for (int i = 0; i <= STEPS; i++) {
-        int x, y;
-        point((float)i / STEPS, mirror, dy, &x, &y);
-        canvas->fillCircle(x, y, RADIUS[i] + extra, c);
-      }
-      for (int i = 0; i < 3; i++) {
-        int x, y;
-        point(BEAN_AT[i], mirror, dy, &x, &y);
-        canvas->fillCircle(x + side * 2, y - 7, BEAN_R[i] + extra, c);
-      }
-    }
-    for (int i = 0; i < 3; i++) {
-      int x, y;
-      point(BEAN_AT[i], mirror, dy, &x, &y);
-      canvas->fillEllipse(x + side * 3, y - 10, 4, 2, shine);
+  static uint16_t tone(M5Canvas *canvas, char c) {
+    switch (c) {
+      case 'o': return canvas->color565(30, 95, 35);     // ふち
+      case 'b': return canvas->color565(112, 192, 62);   // さやの緑
+      case 'h': return canvas->color565(190, 238, 130);  // つや
+      case 's': return canvas->color565(72, 150, 48);    // かげ
+      case 'p': return canvas->color565(255, 128, 150);  // ほっぺ
+      case 'g': return canvas->color565(70, 150, 55);    // 角のかざり
+      case 'x': return canvas->color565(110, 110, 110);  // 繋がっていない Wi-Fi
+      default: return canvas->color565(255, 255, 255);
     }
   }
 
-  // さやの中心線(2 次ベジェ曲線)の上の点。mirror なら左右を反転する
-  static void point(float t, bool mirror, int dy, int *x, int *y) {
-    static const float PX[3] = {128, 62, 30};
-    static const float PY[3] = {30, 58, 6};
-    float u = 1 - t;
-    float fx = u * u * PX[0] + 2 * t * u * PX[1] + t * t * PX[2];
-    float fy = u * u * PY[0] + 2 * t * u * PY[1] + t * t * PY[2];
-    int local = (int)fx - POD_X;  // さやの絵の中での位置
-    *x = mirror ? POD_W - 1 - local : local;
-    *y = (int)fy + dy;
-  }
-
-  // Wi-Fi の印。繋がっていれば扇形、設定はあるが繋がっていなければ×を重ねる
-  static void wifiMark(M5Canvas *canvas, int x, int y, bool color) {
-    if (!relay::wifiConfigured()) return;
-    bool up = relay::wifiUp();
-    uint16_t on = color ? (up ? canvas->color565(255, 255, 255) : canvas->color565(110, 110, 110)) : 1;
-    for (int r = 6; r <= 18; r += 6) canvas->drawArc(x, y, r, r - 2, 225, 315, on);
-    canvas->fillCircle(x, y, 2, on);
-    if (!up) {
-      uint16_t off = color ? canvas->color565(255, 70, 70) : 1;
-      for (int t = -1; t <= 1; t++) {
-        canvas->drawLine(x - 12 + t, y - 20, x + 12 + t, y + 2, off);
-        canvas->drawLine(x + 12 + t, y - 20, x - 12 + t, y + 2, off);
+  // ドット絵を (cx, cy)(ドット単位)に描く。mirror は左右、flip は上下の反転。
+  // as を渡すと、全部のドットをその色で描く。横に続く同じ色は 1 回で塗る
+  static void art(M5Canvas *canvas, const char *const *rows, int count, int cx, int cy,
+                  bool mirror, bool flip, int dy, bool color, char as = 0) {
+    for (int y = 0; y < count; y++) {
+      const char *row = rows[flip ? count - 1 - y : y];
+      int width = strlen(row);
+      for (int x = 0; x < width;) {
+        char c = row[mirror ? width - 1 - x : x];
+        int run = 1;
+        while (x + run < width && row[mirror ? width - 1 - (x + run) : x + run] == c) run++;
+        if (c != '.') {
+          uint16_t paint = color ? tone(canvas, as ? as : c) : 1;
+          canvas->fillRect((cx + x) * CELL, (cy + y) * CELL + dy, run * CELL, CELL, paint);
+        }
+        x += run;
       }
     }
   }
