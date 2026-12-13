@@ -41,34 +41,71 @@ class Charm final : public Drawable {
     bool color = ctx->getColorDepth() != 1;
     int dy = (int)(min(1.0f, ctx->getBreath()) * 3);  // 顔の呼吸の上下に合わせる
     if (pcReady) {
-      pod(canvas, 58, 14 + dy, 24, 60 + dy, color);    // 左
-      pod(canvas, 262, 14 + dy, 296, 60 + dy, color);  // 右
+      // さやは毎回描くと重いので、最初に 1 度だけ小さな絵にしておき、それを貼る
+      for (int i = 0; i < 2; i++) {
+        if (!cache[i]) {
+          cache[i] = new M5Canvas();
+          cache[i]->setColorDepth(8);
+          if (cache[i]->createSprite(POD_W, POD_H)) {
+            cache[i]->fillSprite(0);
+            pod(cache[i], i == 1, 0, true);
+          }
+        }
+        if (cache[i]->getBuffer()) {
+          cache[i]->pushSprite(canvas, i == 0 ? POD_X : 320 - POD_X - POD_W, dy, 0);
+        }
+      }
     }
     wifiMark(canvas, 160, 26, color);
   }
 
  private:
   Drawable *mouth;
+  M5Canvas *cache[2] = {nullptr, nullptr};  // 左右のさやの絵
+  static const int POD_X = 24, POD_W = 116, POD_H = 60;  // さやの絵を貼る位置と大きさ
 
-  // 枝豆のさや。(x0,y0) から (x1,y1) へ、豆 3 粒ぶんのふくらみを並べる
-  static void pod(M5Canvas *canvas, int x0, int y0, int x1, int y1, bool color) {
-    uint16_t edge = color ? canvas->color565(60, 130, 40) : 1;
-    uint16_t body = color ? canvas->color565(150, 215, 90) : 1;
-    uint16_t shine = color ? canvas->color565(215, 245, 170) : 0;
+  // 枝豆のさや。頭の中央寄りの根元から外へ伸び、先が細くなって上へ跳ねる。
+  // 曲線に沿って円を並べて胴を作り、上側に豆 3 粒ぶんのふくらみを足す
+  static void pod(M5Canvas *canvas, bool mirror, int dy, bool color) {
+    static const int STEPS = 16;
+    static const uint8_t RADIUS[STEPS + 1] = {6, 8, 10, 11, 12, 12, 12, 12, 11, 10, 9, 8, 6, 5, 4, 3, 2};
+    static const float BEAN_AT[3] = {0.16f, 0.38f, 0.58f};
+    static const uint8_t BEAN_R[3] = {9, 10, 9};
+    uint16_t edge = color ? canvas->color565(40, 110, 40) : 1;
+    uint16_t body = color ? canvas->color565(140, 220, 80) : 1;
+    uint16_t shine = color ? canvas->color565(205, 245, 150) : 0;
+    int side = mirror ? 1 : -1;
     for (int pass = 0; pass < 2; pass++) {
+      int extra = pass == 0 ? 2 : 0;
+      uint16_t c = pass == 0 ? edge : body;
+      for (int i = 0; i <= STEPS; i++) {
+        int x, y;
+        point((float)i / STEPS, mirror, dy, &x, &y);
+        canvas->fillCircle(x, y, RADIUS[i] + extra, c);
+      }
       for (int i = 0; i < 3; i++) {
-        int x = x0 + (x1 - x0) * i / 2;
-        int y = y0 + (y1 - y0) * i / 2;
-        int r = (i == 1) ? 15 : 13;
-        if (pass == 0) canvas->fillCircle(x, y, r + 2, edge);
-        else canvas->fillCircle(x, y, r, body);
+        int x, y;
+        point(BEAN_AT[i], mirror, dy, &x, &y);
+        canvas->fillCircle(x + side * 2, y - 7, BEAN_R[i] + extra, c);
       }
     }
     for (int i = 0; i < 3; i++) {
-      int x = x0 + (x1 - x0) * i / 2;
-      int y = y0 + (y1 - y0) * i / 2;
-      canvas->fillCircle(x - 4, y - 4, 3, shine);
+      int x, y;
+      point(BEAN_AT[i], mirror, dy, &x, &y);
+      canvas->fillEllipse(x + side * 3, y - 10, 4, 2, shine);
     }
+  }
+
+  // さやの中心線(2 次ベジェ曲線)の上の点。mirror なら左右を反転する
+  static void point(float t, bool mirror, int dy, int *x, int *y) {
+    static const float PX[3] = {128, 62, 30};
+    static const float PY[3] = {30, 58, 6};
+    float u = 1 - t;
+    float fx = u * u * PX[0] + 2 * t * u * PX[1] + t * t * PX[2];
+    float fy = u * u * PY[0] + 2 * t * u * PY[1] + t * t * PY[2];
+    int local = (int)fx - POD_X;  // さやの絵の中での位置
+    *x = mirror ? POD_W - 1 - local : local;
+    *y = (int)fy + dy;
   }
 
   // Wi-Fi の印。繋がっていれば扇形、設定はあるが繋がっていなければ×を重ねる
