@@ -12,6 +12,7 @@
 #include <WiFi.h>
 #include <driver/adc.h>
 #include <lwip/sockets.h>
+#include <esp_wifi.h>
 #include "mbedtls/base64.h"
 #define RELAY_ENABLED 1
 #else
@@ -39,6 +40,7 @@ static uint32_t rawLeft = 0;     // これから届く生データの残り
 static int rawSlot = -1;         // その行き先(-1 なら捨てる)
 static uint32_t rawAt = 0;
 static uint32_t nextStatus = 0;
+static volatile int lastReason = 0;  // 直近に Wi-Fi が切れた理由(ESP32 の番号)
 static uint8_t chunk[3000];
 static unsigned char encoded[4100];
 
@@ -89,7 +91,13 @@ static void begin() {
   // AD 変換器の電源を入れたままにすると起きない
   adc_power_acquire();
   WiFi.mode(WIFI_STA);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) { lastReason = info.wifi_sta_disconnected.reason; },
+               ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.setAutoReconnect(true);
+  // 省電力(受信の合間に無線を休ませる)を切る。入れたままだと、やり取りのたびに数十ミリ秒待たされる
+  WiFi.setSleep(false);
+  // 方式は標準(11b/g/n)にしておく。本体に別の設定が保存されていても、ここで戻る
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
 
@@ -175,14 +183,39 @@ static void poll(const String &to) {
       s.id = -1;
     }
   }
+  // 起動して最初に繋がったら、いったん正式に切断してから繋ぎ直す。
+  // 本体は電源断や書き込みで「切断の挨拶」なしに再起動することがあり、そのまま繋ぎ直すと、
+  // 親機が前の接続の取り決め(まとめ送り)を持ち続けて、受信が半分以下の速さになることがある
+  // (親機が同じフレームを何度も送り直す)。正式に切断すれば、親機の側も最初からやり直す
+  static int fresh = 0;
+  static uint32_t freshAt = 0;
+  if (fresh == 0 && WiFi.status() == WL_CONNECTED) {
+    WiFi.disconnect(false, false);
+    fresh = 1;
+    freshAt = millis() + 1000;
+  } else if (fresh == 1 && millis() >= freshAt) {
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    fresh = 2;
+  }
+  // 15 秒たっても繋がらなければ、繋ぎ直しをやり直す(自動の再接続が止まったままになることがある)
+  static uint32_t downSince = 0;
+  if (WiFi.status() == WL_CONNECTED) {
+    downSince = 0;
+  } else if (downSince == 0) {
+    downSince = millis() | 1;
+  } else if (fresh != 1 && millis() - downSince > 15000) {
+    downSince = millis() | 1;
+    WiFi.disconnect(false, false);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  }
   uint32_t now = millis();
   if (now >= nextStatus) {
     nextStatus = now + 3000;
     bool up = WiFi.status() == WL_CONNECTED;
     char text[128];
-    snprintf(text, sizeof(text), "wifi=%d ip=%s rssi=%d heap=%u low=%u baud=%u", up ? 1 : 0,
+    snprintf(text, sizeof(text), "wifi=%d ip=%s rssi=%d heap=%u low=%u baud=%u why=%d", up ? 1 : 0,
              up ? WiFi.localIP().toString().c_str() : "-", up ? WiFi.RSSI() : 0,
-             (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), (unsigned)baud);
+             (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), (unsigned)baud, (int)lastReason);
     send(to, "relay.status", 0, text, strlen(text));
   }
 }

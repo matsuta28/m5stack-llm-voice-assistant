@@ -11,7 +11,8 @@ Module LLM には Wi-Fi が無いので、本体(ESP32)に TCP 接続を代わ�
     {"relay":{"op":"close","id":3}}
 
   本体 → Module LLM(ボタンと同じく、kws ユニット宛ての JSON を横から読む)
-    object: relay.status  data: "wifi=1 ip=192.168.0.30 rssi=-48 heap=91234 baud=2000000"
+    object: relay.status  data: "wifi=1 ip=192.168.0.30 rssi=-48 heap=91234 low=80000 baud=2000000 why=8"
+                          (why は、直近に Wi-Fi が切れた理由の番号)
             relay.open    request_id: 接続番号  data: "ok" / "fail"
             relay.data    request_id: 接続番号  data: base64
             relay.ack     request_id: 接続番号  data: 本体が Wi-Fi へ書き終えた累計バイト数
