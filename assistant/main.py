@@ -247,9 +247,9 @@ def main(argv=None):
     if cfg.get("remote", {}).get("enabled") and not args.local_only:
         remote = Remote(cfg["remote"])
         player = Player.create()
-        if remote.available():
-            print("PC サーバー: 繋がります")
-            threading.Thread(target=remote.warm_up, daemon=True).start()
+        if remote.reachable():
+            remote.available()  # LLM の準備を裏で始める
+            print("PC サーバー: 繋がります(LLM の準備ができるまでは端末内で答えます)")
         else:
             print("PC サーバー: いまは繋がりません(端末内で答えます)")
         if player is None:

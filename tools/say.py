@@ -24,7 +24,7 @@ def say_remote(cfg, args):
     if args.speaker is not None:
         rcfg["speaker"] = args.speaker
     remote = Remote(rcfg)
-    if not remote.available():
+    if not remote.reachable():
         sys.exit(f"PC のサーバーに繋がりません: {rcfg['llm_url']} / {rcfg['tts_url']}")
     player = Player.create()
     if player is None:

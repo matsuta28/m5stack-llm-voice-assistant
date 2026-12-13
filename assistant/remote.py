@@ -5,6 +5,7 @@
 
 import io
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -43,11 +44,13 @@ class Remote:
         self.tts_url = cfg["tts_url"].rstrip("/")
         self.timeout = cfg.get("timeout", 30)
         self._down_until = 0.0
+        self._warm = False      # LLM が読み込み済みで、すぐ答えられる状態か
+        self._warming = False
 
     # --- 疎通 ---------------------------------------------------------
 
-    def available(self):
-        """PC に繋がるか。繋がらなかった直後はしばらく False を返す。"""
+    def reachable(self):
+        """PC のサーバーに届くか(LLM の準備ができているかは問わない)。"""
         if not self.enabled or time.monotonic() < self._down_until:
             return False
         try:
@@ -58,22 +61,48 @@ class Remote:
             self.mark_down()
             return False
 
+    def available(self):
+        """PC ですぐ答えられるか。
+
+        届くだけでは True にしない。LLM は読み込み直後の 1 回目が数十秒かかるので、
+        裏で準備(warm_up)を済ませてから True を返す。それまでは端末内モデルが答える。
+        """
+        if not self.reachable():
+            return False
+        if not self._warm and not self._warming:
+            self._warming = True
+            threading.Thread(target=self.warm_up, daemon=True).start()
+        return self._warm
+
     def mark_down(self):
+        self._warm = False
         self._down_until = time.monotonic() + RETRY_AFTER
 
     # --- LLM(Ollama) -------------------------------------------------
 
     def warm_up(self):
-        """LLM のモデルを先に読み込ませる(初回の質問で待たされないように)。"""
-        body = json.dumps({"model": self.cfg["llm_model"], "keep_alive": -1}).encode("utf-8")
+        """LLM を読み込ませ、短い応答を 1 回させる(本番の 1 回目を速くするため)。"""
+        body = json.dumps({
+            "model": self.cfg["llm_model"],
+            "messages": [{"role": "system", "content": self.cfg.get("system_prompt", "")},
+                         {"role": "user", "content": "こんにちは"}],
+            "stream": False,
+            "keep_alive": -1,
+            "options": {"num_predict": 8},
+        }).encode("utf-8")
         req = urllib.request.Request(
-            self.llm_url + "/api/generate", data=body,
+            self.llm_url + "/api/chat", data=body,
             headers={"Content-Type": "application/json"})
         try:
+            started = time.monotonic()
             urllib.request.urlopen(req, timeout=300).read()
-            return True
+            self._warm = True
+            print(f"(PC の LLM の準備ができました: {time.monotonic() - started:.0f}秒)", flush=True)
         except (OSError, urllib.error.URLError):
-            return False
+            self.mark_down()
+        finally:
+            self._warming = False
+        return self._warm
 
     def chat_chunks(self, messages):
         body = json.dumps({
