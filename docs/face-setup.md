@@ -58,6 +58,10 @@ pio run -e basic -t upload     # Basic / Gray の場合
 pio run -e core2 -t upload     # Core2 の場合
 ```
 
+初回のビルドは、ESP32 用のツール一式(数百 MB)を取得するので時間がかかります。回線によっては 30 分以上です。
+
+シリアルポートが複数あるときは、`--upload-port COM6` のように本体のポートを指定します。
+
 書き込むと、すぐに顔が表示されます。
 
 ### 2. Module LLM に重ねる
