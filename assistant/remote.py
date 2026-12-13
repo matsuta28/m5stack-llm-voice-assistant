@@ -12,6 +12,8 @@ import urllib.parse
 import urllib.request
 import wave
 
+from . import emotion
+
 SENTENCE_END = "\u3002\uff01\uff1f!?\n"  # 。！？!? と改行
 RETRY_AFTER = 30.0  # 繋がらなかったら、この秒数は試さずに端末内モデルを使う
 
@@ -84,7 +86,7 @@ class Remote:
         """LLM を読み込ませ、短い応答を 1 回させる(本番の 1 回目を速くするため)。"""
         body = json.dumps({
             "model": self.cfg["llm_model"],
-            "messages": [{"role": "system", "content": self.cfg.get("system_prompt", "")},
+            "messages": [{"role": "system", "content": self.system_prompt()},
                          {"role": "user", "content": "こんにちは"}],
             "stream": False,
             "keep_alive": -1,
@@ -103,6 +105,14 @@ class Remote:
         finally:
             self._warming = False
         return self._warm
+
+    def emotions(self):
+        """感情タグ名 → VOICEVOX のスタイル ID。空なら感情の切り替えをしない。"""
+        return self.cfg.get("emotions") or {}
+
+    def system_prompt(self):
+        suffix = emotion.prompt_suffix(list(self.emotions()))
+        return self.cfg.get("system_prompt", "") + suffix
 
     def chat_chunks(self, messages):
         body = json.dumps({
@@ -135,9 +145,13 @@ class Remote:
 
     # --- 音声合成(VOICEVOX) ------------------------------------------
 
-    def synthesize(self, text, rate=16000):
-        """text を合成し、16bit モノラルの PCM(ヘッダーなし)を返す。"""
-        speaker = self.cfg.get("speaker", 3)
+    def synthesize(self, text, rate=16000, speaker=None):
+        """text を合成し、16bit モノラルの PCM(ヘッダーなし)を返す。
+
+        speaker は VOICEVOX のスタイル ID。省略すると設定の speaker。
+        """
+        if speaker is None:
+            speaker = self.cfg.get("speaker", 3)
         query = urllib.parse.urlencode({"text": text, "speaker": speaker})
         try:
             req = urllib.request.Request(f"{self.tts_url}/audio_query?{query}", method="POST")

@@ -17,7 +17,8 @@ import sys
 import threading
 import time
 
-from . import config
+from . import config, emotion
+from .face import Face
 from .pipeline import PACKAGE_HINTS, Pipeline, missing_models
 from .player import Player
 from .remote import Remote, RemoteError
@@ -73,16 +74,46 @@ def report_error(msg):
 class Assistant:
     """質問を受け取り、答え方を選んで実行する。"""
 
-    def __init__(self, pipeline, cfg, remote=None, player=None):
+    def __init__(self, pipeline, cfg, remote=None, player=None, face=None):
         self.pipeline = pipeline
         self.cfg = cfg
         self.remote = remote
         self.player = player
+        self.face = face
+        self._face_at = 0.0
         self.history = []
         self._worker = None
         self._cancel = threading.Event()
         # PC 経由が失敗した質問。StackFlow への送信はメインスレッドだけが行うので、ここに積む
         self.fallbacks = queue.Queue()
+
+    # --- 顔(重ねた M5Stack の画面) ----------------------------------
+
+    def show(self, state, emotion_name=None):
+        """顔の状態を変える。顔が無ければ何もしない。"""
+        if self.face:
+            self._face_at = time.monotonic()
+            self.face.set(state, emotion_name)
+
+    def tick(self):
+        """定期的に呼ぶ。話し終わったら、また聞き逃したら、顔を待機に戻す。"""
+        if not self.face or self.face.state in (None, "idle"):
+            return
+        now = time.monotonic()
+        state = self.face.state
+        if state == "speaking":
+            busy = self._worker is not None and self._worker.is_alive()
+            if not busy and self.player:
+                try:
+                    busy = self.player.playing()
+                except Exception:
+                    busy = False
+            if busy:
+                self._face_at = now
+            elif now - self._face_at > 1.5:
+                self.show("idle")
+        elif now - self._face_at > (12 if state == "listening" else 60):
+            self.show("idle")
 
     # --- 入口 ---------------------------------------------------------
 
@@ -91,6 +122,7 @@ class Assistant:
         answer = local_answer(text)
         if answer:
             print(f"アシスタント: {answer}")
+            self.show("speaking", emotion.DEFAULT)
             self.speak(answer)
             return False
         if self.remote and self.remote.available():
@@ -136,7 +168,9 @@ class Assistant:
 
     def _answer_remote(self, text, cancel):
         rcfg = self.cfg["remote"]
-        messages = [{"role": "system", "content": rcfg["system_prompt"]}]
+        styles = self.remote.emotions()
+        feeling = emotion.DEFAULT
+        messages = [{"role": "system", "content": self.remote.system_prompt()}]
         messages += self.history[-2 * rcfg.get("max_history", 6):]
         messages.append({"role": "user", "content": text})
         started = time.monotonic()
@@ -145,14 +179,22 @@ class Assistant:
             for sentence in self.remote.chat_sentences(messages):
                 if cancel.is_set():
                     break
-                pcm = self.remote.synthesize(sentence) if self.player else None
+                tag, sentence = emotion.split(sentence, styles)
+                feeling = tag or feeling
+                if not sentence.strip():
+                    continue  # タグだけの行
+                pcm = None
+                if self.player:
+                    pcm = self.remote.synthesize(sentence, speaker=styles.get(feeling))
                 if cancel.is_set():
                     break
                 if not spoken:
-                    print(f"アシスタント(PC, {time.monotonic() - started:.1f}秒): ", end="")
+                    mood = f", {feeling}" if styles else ""
+                    print(f"アシスタント(PC, {time.monotonic() - started:.1f}秒{mood}): ", end="")
                 print(sentence, end="", flush=True)
                 if pcm:
                     self.player.play(pcm)
+                self.show("speaking", feeling)
                 spoken.append(sentence)
         except Exception as e:
             if spoken:
@@ -165,8 +207,9 @@ class Assistant:
                 return
         if spoken:
             print()
+            answer = (f"[{feeling}]" if styles else "") + "".join(spoken)
             self.history += [{"role": "user", "content": text},
-                             {"role": "assistant", "content": "".join(spoken)}]
+                             {"role": "assistant", "content": answer}]
 
 
 def run_voice(client, pipeline, assistant, cfg):
@@ -177,18 +220,22 @@ def run_voice(client, pipeline, assistant, cfg):
         except queue.Empty:
             pass
         msg = client.next_event(timeout=0.3)
+        assistant.tick()
         if msg is None or report_error(msg):
             continue
         work_id = msg.get("work_id", "")
         if work_id == pipeline.kws:
             assistant.interrupt()
+            assistant.show("listening")
             print("\n(起動語を検出。どうぞ)")
         elif work_id == pipeline.whisper:
             text = recognized_text(msg)
             if text:
                 print(f"あなた: {text}")
+                assistant.show("thinking")
                 assistant.handle(text)
         elif work_id == pipeline.llm:
+            assistant.show("speaking", emotion.DEFAULT)
             print_llm_delta(msg)
 
 
@@ -254,7 +301,10 @@ def main(argv=None):
             print("PC サーバー: いまは繋がりません(端末内で答えます)")
         if player is None:
             print("(この環境では端末のスピーカーを直接鳴らせないため、PC 経由の応答は文字だけです)")
-    assistant = Assistant(pipeline, cfg, remote, player)
+    face = Face.create(cfg.get("face", {}))
+    if face:
+        print("顔の表示: 有効(重ねた M5Stack へ状態を送ります)")
+    assistant = Assistant(pipeline, cfg, remote, player, face)
 
     try:
         client.ping()
@@ -268,6 +318,7 @@ def main(argv=None):
                 hint = PACKAGE_HINTS.get(name, "apt list | grep llm-model で探してください")
                 print(f"  {name}  →  {hint}", file=sys.stderr)
         pipeline.build()
+        assistant.show("idle")
         if voice:
             run_voice(client, pipeline, assistant, cfg)
         else:
