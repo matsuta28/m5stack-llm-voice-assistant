@@ -70,7 +70,7 @@ python -m assistant.main --text
 | `m5stack-face/` | 重ねた M5Stack 本体(Basic)で顔を表示し、ボタンを送るプログラム |
 | `config.json` | 設定(例示用)。自分の値は `config.local.json` に書く |
 | `deploy/` | 端末のインストールスクリプトと systemd ユニット |
-| `server/` | PC 側の `docker-compose.yml`、音声認識サーバー(`asr/`)、セットアップスクリプト |
+| `server/` | PC 側の `docker-compose.yml`、音声認識サーバー(`asr/`)、セットアップスクリプト、サーバーをオンオフするタスクトレイのアプリ(`tray.py`) |
 | `tools/` | 確認用ツール(スピーカー、マイク、起動語の感度、模擬サーバー、シリアル転送) |
 
 ## 確認できていること
