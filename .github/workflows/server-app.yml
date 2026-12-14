@@ -1,0 +1,42 @@
+# PC 側のアプリ(VoiceAssistantServer.exe)をビルドする。
+# v で始まるタグを push すると、その版のリリースに exe を載せる。
+name: server-app
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Windows に最初から入っているコンパイラを使う(何も導入しない)
+      - name: Build
+        shell: cmd
+        run: call server\app\build.cmd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceAssistantServer
+          path: server/app/bin/VoiceAssistantServer.exe
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $exe = 'server/app/bin/VoiceAssistantServer.exe'
+          $notes = 'VoiceAssistantServer.exe をダウンロードして実行します。手順は docs/server-setup.md の「Windows: アプリ 1 つで入れる」にあります。'
+          gh release create $env:TAG $exe --title $env:TAG --notes $notes --generate-notes
+          if ($LASTEXITCODE -ne 0) {
+            # その版のリリースがもうあるときは、exe だけ差し替える
+            gh release upload $env:TAG $exe --clobber
+          }
