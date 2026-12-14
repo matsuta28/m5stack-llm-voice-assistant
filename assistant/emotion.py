@@ -26,8 +26,9 @@ def prompt_suffix(names):
     if not names:
         return ""
     tags = "、".join(f"[{n}] {HINTS.get(n, n)}" for n in names)
-    return ("答えの先頭に、気持ちを表すタグを必ず1つだけ付けてください。"
-            f"使えるタグ: {tags}。例: [happy]それはよかったですね。")
+    # 例文は入れない(口調は設定の system_prompt で決めるので、ここで引っぱらない)
+    return ("答えの先頭に、気持ちを表すタグを必ず1つだけ付けること。"
+            f"使えるタグ: {tags}。タグのすぐあとに答えを続ける。")
 
 
 def split(sentence, names):

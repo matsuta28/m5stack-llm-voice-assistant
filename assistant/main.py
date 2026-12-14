@@ -34,9 +34,9 @@ def local_answer(text, now=None):
     """LLM に任せると不正確になる質問は、ここで確実に答える。該当しなければ None。"""
     now = now or datetime.datetime.now()
     if "何時" in text:
-        return f"{now.hour}時{now.minute}分です。"
+        return f"{now.hour}時{now.minute}分なのだ。"
     if "何日" in text or "日付" in text or "何曜日" in text:
-        return f"{now.month}月{now.day}日、{WEEKDAYS[now.weekday()]}曜日です。"
+        return f"{now.month}月{now.day}日、{WEEKDAYS[now.weekday()]}曜日なのだ。"
     return None
 
 

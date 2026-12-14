@@ -101,6 +101,10 @@ journalctl -u assistant -f                    # 会話のログ
 | `remote.enabled` | PC のサーバーを使うか |
 | `remote.speaker` | VOICEVOX の話者 ID |
 | `remote.llm_model` | PC の LLM のモデル名 |
+| `remote.system_prompt` | PC の LLM の口調と性格。既定はずんだもんの口調(「〜のだ」) |
+| `system_prompt` | 端末内 LLM の口調。モデルが小さいので、守られないことがあります |
+
+時刻と日付の答え(「〜時〜分なのだ。」)は LLM を通さない決まった文で、`assistant/main.py` の `local_answer` にあります。
 
 ## つまずいた点
 
