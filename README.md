@@ -39,7 +39,7 @@ PC が落ちていても、端末内のモデルで応答は続きます。
 ## セットアップ
 
 1. [端末のセットアップ](docs/device-setup.md): StackFlow の更新、日本語モデルの導入、自動起動。ここまでで端末単体のアシスタントが動きます。
-2. [PC 側サーバーのセットアップ](docs/server-setup.md): Docker で Ollama、VOICEVOX、音声認識を起動し、端末から繋ぎます。
+2. [PC 側サーバーのセットアップ](docs/server-setup.md): Docker で Ollama、VOICEVOX、音声認識を起動し、端末から繋ぎます。Windows では、アプリ 1 つ(`VoiceAssistantServer.exe`)を実行するだけです。
 3. [表情を付ける](docs/face-setup.md)(任意): 答えの内容で声のスタイルを変え、重ねた M5Stack Basic の画面に顔を出します。ボタンで聞き取りを始められます。
 4. [無線で使う](docs/wifi-setup.md)(任意): 重ねた M5Stack Basic の Wi-Fi を中継にして、LAN ケーブルなしで PC と通信します。
 5. うまくいかないときは [困ったとき](docs/troubleshooting.md)。
@@ -70,7 +70,7 @@ python -m assistant.main --text
 | `m5stack-face/` | 重ねた M5Stack 本体(Basic)で顔を表示し、ボタンを送るプログラム |
 | `config.json` | 設定(例示用)。自分の値は `config.local.json` に書く |
 | `deploy/` | 端末のインストールスクリプトと systemd ユニット |
-| `server/` | PC 側の `docker-compose.yml`、音声認識サーバー(`asr/`)、セットアップスクリプト、サーバーをオンオフするタスクトレイのアプリ(`tray.py`) |
+| `server/` | PC 側の `docker-compose.yml`、音声認識サーバー(`asr/`)、セットアップスクリプト、Windows 用のアプリ(`app/`。セットアップと、タスクトレイからのオンオフ) |
 | `tools/` | 確認用ツール(スピーカー、マイク、起動語の感度、模擬サーバー、シリアル転送) |
 
 ## 確認できていること

@@ -5,5 +5,4 @@ __pycache__/
 *.log
 .pio/
 wifi_config.h
-server/.state.json
-server/.tray.lock
+server/app/bin/
