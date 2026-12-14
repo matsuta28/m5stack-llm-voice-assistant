@@ -14,14 +14,14 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Windows に最初から入っているコンパイラを使う(何も導入しない)
       - name: Build
         shell: cmd
         run: call server\app\build.cmd
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: VoiceAssistantServer
           path: server/app/bin/VoiceAssistantServer.exe
